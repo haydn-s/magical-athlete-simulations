@@ -140,8 +140,17 @@ class Track:
         return position >= self.length
 
 
+class NoLog(list):
+    """Stands in for game.log when nobody will read it."""
+
+    def append(self, text):
+        pass
+
+
 @dataclass
 class Game:
+    MAX_TURNS = 1000  # a race still going by then is stuck
+
     racers: list[Racer]
     track: Track
     rng: random.Random = field(default_factory=random.Random)
@@ -151,7 +160,7 @@ class Game:
     places_to_award: int = 1
 
 
-    def __init__(self, racers, track, rng=None, places_to_award = 2):
+    def __init__(self, racers, track, rng=None, places_to_award = 2, keep_log=True):
         self.racers = racers
         self.track = track
         self.rng = rng or random.Random()
@@ -162,7 +171,11 @@ class Game:
         self.round_number = 1
         self.phase = "setup"
         self.finished = False
-        self.log = []
+        # Batches and training skip the log, which costs more than the racing does.
+        self.keep_log = keep_log
+        self.decider = None  # answers players' choices in place of the built-in play; see decide()
+        self.log = [] if keep_log else NoLog()
+        self.power_holders = {}  # power type -> racers with it; see holders()
         self.pending_events = []
         self.power_stack_depth = 0
         self.register_powers()
@@ -174,6 +187,45 @@ class Game:
         self.duels_this_chain = 0
         self.max_duels_per_chain = 20
         self.bombs = {}  # position -> owner
+
+    def holders(self, power_type):
+        """
+        Racers with a power, in seat order, including any who are out of the race.
+        Remembered, because the engine asks on every step. Clear power_holders if a
+        racer's powers ever change mid-race.
+        """
+        found = self.power_holders.get(power_type)
+        if found is None:
+            found = [racer for racer in self.racers if racer.has_power(power_type)]
+            self.power_holders[power_type] = found
+        return found
+
+    def decide(self, racer, kind, options, default, value=0):
+        """
+        Every choice a player makes during a race comes through here.
+
+        racer    whose player chooses
+        kind     what the choice is about, one of rl.encoding.KINDS
+        options  the legal picks: a sequence, or a function returning one. None means "don't".
+        default  function returning the built-in heuristic's pick
+        value    the number the choice hangs on, such as the roll just made
+
+        With no decider the heuristic plays, which is what the batch simulator does.
+        """
+        if self.decider is None:
+            return default()
+        if callable(options):
+            options = options()
+        if len(options) < 2:
+            return default()
+        return self.decider(self, racer, kind, options, default, value)
+
+    def other_racers(self, racer):
+        return [other for other in self.get_active_racers() if other is not racer]
+
+    def has_listeners(self, event_type):
+        """Whether any power reacts to this event, so unheard ones needn't be built."""
+        return bool(self.event_bus.listeners[event_type])
 
     def has_danger_power(self, racer):
         return any(
@@ -230,14 +282,13 @@ class Game:
         }
 
     def would_power_activation_finish_scoocher(self):
-        for racer in self.racers:
+        for racer in self.holders(ScoocherPower):
             if racer.finished or racer.eliminated:
                 continue
 
             # ok, not finish, but put within a die roll of finishing
-            if racer.has_power(ScoocherPower):
-                if racer.position >= self.track.length - 7:
-                    return True
+            if racer.position >= self.track.length - 7:
+                return True
 
         return False
 
@@ -261,12 +312,12 @@ class Game:
 
         power = racer.powers[0] if racer.powers else None
 
-        if power is None:
-            should_reroll = roll <= 3
-        else:
-            should_reroll = power.should_use_dicemonger_reroll(self, roll)
+        def should_reroll():
+            if power is None:
+                return roll <= 3
+            return power.should_use_dicemonger_reroll(self, roll)
 
-        if not should_reroll:
+        if not self.decide(racer, "dicemonger", NO_YES, should_reroll, roll):
             return roll
 
         new_roll = self.roll_die()
@@ -289,16 +340,16 @@ class Game:
         if racer.finished or racer.eliminated:
             return False
 
+        sticklers = self.holders(SticklerPower)
+
         # Stickler's card says "other racers", so Stickler is exempt.
-        if racer.has_power(SticklerPower):
+        if not sticklers or racer in sticklers:
             return False
 
-        return any(
-            other.has_power(SticklerPower)
-            and not other.finished
-            and not other.eliminated
-            for other in self.racers
-        )
+        for other in sticklers:
+            if not other.finished and not other.eliminated:
+                return True
+        return False
 
     def would_overshoot_with_stickler(self, racer, distance):
         if not self.exact_finish_required_for(racer):
@@ -311,8 +362,8 @@ class Game:
 
     def get_single_active_racer_with_power(self, power_type):
         # will only return 1. Don't look for powers there might be multiple of
-        for racer in self.get_active_racers():
-            if racer.has_power(power_type):
+        for racer in self.holders(power_type):
+            if not racer.finished and not racer.eliminated:
                 return racer
         return None
 
@@ -380,7 +431,8 @@ class Game:
             self.emit(RacerFinishedEvent(racer=racer, place=len(self.finish_order)))
 
     def emit(self, event):
-        self.event_bus.emit(self, event)
+        for _, callback in self.event_bus.listeners[type(event)]:
+            callback(self, event)
         return event
     
     def roll_die(self) -> int:
@@ -413,7 +465,8 @@ class Game:
         recovered_from_trip = False
         start_roll_event = StartTurnEvent(racer)
         self.emit(start_roll_event)
-        self.log.append(f"Turn {self.turn_number}: {racer.name}'s turn.")
+        if self.keep_log:
+            self.log.append(f"Turn {self.turn_number}: {racer.name}'s turn.")
 
         if start_roll_event.cancelled:
             self.end_turn(racer, start_position=turn_start_position)
@@ -465,7 +518,8 @@ class Game:
         roll = self.roll_die()
         roll_event = RollEvent(racer=racer, value=roll)
 
-        self.log.append(f"{racer.name} rolls {roll}.")
+        if self.keep_log:
+            self.log.append(f"{racer.name} rolls {roll}.")
         self.emit(roll_event)
 
         # Dicemonger reroll chance here
@@ -491,7 +545,8 @@ class Game:
         )
         self.emit(before_main_event)
 
-        self.log.append(f"{racer.name} will move {before_main_event.distance} steps.")
+        if self.keep_log:
+            self.log.append(f"{racer.name} will move {before_main_event.distance} steps.")
 
 # THE MOVE
         self.move_racer(racer, before_main_event.distance)
@@ -539,6 +594,7 @@ class Game:
         )
 
         start_position = racer.position
+        steps_are_watched = self.has_listeners(EnterSpaceEvent)
 
         safety = 100
 
@@ -562,30 +618,34 @@ class Game:
                 move_event.steps_remaining -= 1
                 continue
 
-            enter_space_event = EnterSpaceEvent(
-                racer=racer,
-                old_position=old_position,
-                new_position=new_position,
-                move=move_event,
-                occupied=self.is_space_occupied(new_position, ignore_racer=racer),
-            )
-            self.emit(enter_space_event)
+            if steps_are_watched:
+                enter_space_event = EnterSpaceEvent(
+                    racer=racer,
+                    old_position=old_position,
+                    new_position=new_position,
+                    move=move_event,
+                    occupied=self.is_space_occupied(new_position, ignore_racer=racer),
+                )
+                self.emit(enter_space_event)
 
-            if enter_space_event.cancelled:
-                continue
+                if enter_space_event.cancelled:
+                    continue
+                new_position = enter_space_event.new_position
 
-            if self.exact_finish_required_for(racer) and self.would_overshoot_finish(enter_space_event.new_position):
+            if self.would_overshoot_finish(new_position) and self.exact_finish_required_for(racer):
                 self.prevented_by_stickler(racer, move_event.steps_remaining)
                 return
 
-            racer.position = enter_space_event.new_position
+            racer.position = new_position
             move_event.steps_remaining -= 1
 
-            self.log.append(
-                f"{racer.name} moves from {old_position} to {racer.position}."
-            )
+            if self.keep_log:
+                self.log.append(
+                    f"{racer.name} moves from {old_position} to {racer.position}."
+                )
 
-            self.mark_finished_if_needed(racer)
+            if new_position >= self.track.length:
+                self.mark_finished_if_needed(racer)
 
             if racer.finished or racer.eliminated:
                 break
@@ -594,14 +654,15 @@ class Game:
         if racer.finished or racer.eliminated:
             return
 
-        land_event = LandOnSpaceEvent(
-            racer=racer,
-            position=racer.position
-        )
-        self.emit(land_event)
+        if self.has_listeners(LandOnSpaceEvent):
+            land_event = LandOnSpaceEvent(
+                racer=racer,
+                position=racer.position
+            )
+            self.emit(land_event)
 
-        if land_event.cancelled:
-            return
+            if land_event.cancelled:
+                return
 
         whirl_from = self.track.resolve_space(self, racer)
 
@@ -611,19 +672,20 @@ class Game:
         walked_to = end_position if whirl_from is None else whirl_from
         actual_distance = end_position - start_position
 
-        after_move_event = AfterMoveEvent(
-            racer=racer,
-            start_position=start_position,
-            end_position=end_position,
-            move=move_event,
-            walked_to=walked_to,
-        )
-        self.emit(after_move_event)
+        if self.has_listeners(AfterMoveEvent):
+            after_move_event = AfterMoveEvent(
+                racer=racer,
+                start_position=start_position,
+                end_position=end_position,
+                move=move_event,
+                walked_to=walked_to,
+            )
+            self.emit(after_move_event)
 
-        if after_move_event.tripped:
-            self.trip_racer(racer, source="AfterMoveEvent")
+            if after_move_event.tripped:
+                self.trip_racer(racer, source="AfterMoveEvent")
 
-        if source == "main":
+        if source == "main" and self.has_listeners(AfterMainEvent):
             after_main_event = AfterMainEvent(
                 racer=racer,
                 start_position=start_position,
@@ -639,13 +701,15 @@ class Game:
         return whirl_from
 
     def is_space_occupied(self, position: int, ignore_racer: Racer | None = None) -> bool:
-        return any(
-            other is not ignore_racer
-            and not other.finished
-            and not other.eliminated
-            and other.position == position
-            for other in self.racers
-        )
+        for other in self.racers:
+            if (
+                other.position == position
+                and other is not ignore_racer
+                and not other.finished
+                and not other.eliminated
+            ):
+                return True
+        return False
 
     def end_turn(self, racer, start_position, recovered_from_trip=False):
         end_turn_event = EndTurnEvent(
@@ -668,9 +732,12 @@ class Game:
 
         return False
 
+    def can_continue(self):
+        return not self.race_over() and self.turn_number < self.MAX_TURNS
+
     def run_race(self):
         self.emit(BeforeRaceEvent())
-        while not self.race_over() and self.turn_number < 1000:
+        while self.can_continue():
             self.take_turn()
 
         self.emit(RaceEndEvent())

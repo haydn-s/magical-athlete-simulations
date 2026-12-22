@@ -122,14 +122,16 @@ class RacerRulesTest(unittest.TestCase):
         for picked, guessed, end in ((5, 4, 5), (5, 5, 0)):
             with self.subTest(guessed=guessed):
                 game, racers = race(["Cheatah", "Powerless"])
-                racers[0].powers[0].pick_and_guess = lambda game: (picked, guessed)
+                power = racers[0].powers[0]
+                power.pick_number, power.guess_number = lambda game: picked, lambda game: guessed
                 game.take_turn()
                 self.assertEqual(racers[0].position, end)
 
     def test_cheatah_and_the_guesser_play_the_balanced_mix(self):
         racer = roster.lookup("Cheatah").make()
         game = Game([racer, roster.lookup("Powerless").make()], Track(name="Plain"), rng=random.Random(1))
-        draws = [racer.powers[0].pick_and_guess(game) for _ in range(40000)]
+        power = racer.powers[0]
+        draws = [(power.pick_number(game), power.guess_number(game)) for _ in range(40000)]
         average = sum(0 if n == g else n for n, g in draws) / len(draws)
         self.assertAlmostEqual(average, 3.24, delta=0.05)
         self.assertEqual({n for n, _ in draws}, set(CheatahPower.BLUFFS))

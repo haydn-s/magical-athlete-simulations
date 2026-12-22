@@ -12,6 +12,8 @@ from collections import Counter
 
 from Racers import Racer
 
+NO_YES = (False, True)
+
 
 class Power:
     def __init__(self, owner):
@@ -23,10 +25,20 @@ class Power:
     def register(self, bus):
         pass
 
+    def public_state(self):
+        """
+        What everyone at the table can see about this power, for a learning agent:
+        (progress from 0 to 1, a racer it's attached to or None).
+        """
+        return 0.0, None
+
     def log_power(self, game, message):
         game.log.append(message)
 
     def activate_power(self, game, source_event, message):
+        if not game.keep_log and not game.has_listeners(PowerActivatedEvent):
+            return  # nobody is reading the log or waiting to react
+
         state = game.get_loop_state()
 
         key = (
@@ -293,19 +305,7 @@ class CheerleaderPower(Power):
         if not last_place_racers:
             return
 
-        if self.owner in last_place_racers:
-            should_cheer = True
-        else:
-            # only cheer others if they are not close to finishing
-            should_cheer = not any(
-                r.position >= game.track.length - 3
-                for r in last_place_racers
-            )
-
-        if not should_cheer or game.would_power_activation_finish_scoocher():
-            return
-
-        if game.would_overshoot_with_stickler(self.owner, 2):
+        if not game.decide(self.owner, "cheer", NO_YES, lambda: self.should_cheer(game, last_place_racers)):
             return
 
         for racer in last_place_racers:
@@ -318,6 +318,19 @@ class CheerleaderPower(Power):
         )
 
         game.move_racer(self.owner, 1, source="power")
+
+    def should_cheer(self, game, last_place_racers):
+        # only cheer others if they are not close to finishing
+        if self.owner not in last_place_racers and any(
+            r.position >= game.track.length - 3
+            for r in last_place_racers
+        ):
+            return False
+
+        if game.would_power_activation_finish_scoocher():
+            return False
+
+        return not game.would_overshoot_with_stickler(self.owner, 2)
 
 class CoachPower(Power):
     def register(self, bus):
@@ -339,6 +352,9 @@ class CollectorPower(Power):
         super().__init__(owner)
         self.rolls_seen = set()
         self.can_move_this_turn = True
+
+    def public_state(self):
+        return len(self.rolls_seen) / 6, None
 
     def register(self, bus):
         bus.on(BeforeRollEvent, self.before_roll)
@@ -502,7 +518,10 @@ class DaredevilPower(Power):
         current_total = event.value
         will_trip = False
 
-        while self.should_roll_again(game, previous_roll, current_total):
+        while game.decide(
+            self.owner, "roll again", NO_YES,
+            lambda: self.should_roll_again(game, previous_roll, current_total), current_total
+        ):
             new_roll = game.roll_die()
             current_total += new_roll
             total_bonus += new_roll
@@ -650,29 +669,7 @@ class DuelistPower(Power):
         if self.inactive():
             return
 
-        if game.would_overshoot_with_stickler(self.owner, 2):
-            return
-
-        if game.would_power_activation_finish_scoocher():
-            return
-
-        # If winning the duel is bad, don't do it
-        landing_position = self.owner.position + 2
-        info = game.inspect_space(landing_position, ignore_racer=self.owner)
-        if info.has_trip:
-            return
-        if info.arrow_move < 0:
-            return
-        if info.has_bomb:
-            return False
-
-        opponents = [
-            racer for racer in game.racers
-            if racer is not self.owner
-            and not racer.finished
-            and not racer.eliminated
-            and racer.position == self.owner.position
-        ]
+        opponents = game.racers_at_position(self.owner.position, exclude=self.owner)
 
         if not opponents:
             return
@@ -681,9 +678,29 @@ class DuelistPower(Power):
             game.log.append(f"{self.owner.name}'s duel chain stops after too many duels.")
             return
 
+        opponent = game.decide(
+            self.owner, "duel", [None] + opponents, lambda: self.choose_opponent(game, opponents)
+        )
+        if opponent is None:
+            return
+
         game.duels_this_chain += 1
-        opponent = game.rng.choice(opponents)
         self.duel(game, event, opponent)
+
+    def choose_opponent(self, game, opponents):
+        if game.would_overshoot_with_stickler(self.owner, 2):
+            return None
+
+        if game.would_power_activation_finish_scoocher():
+            return None
+
+        # If winning the duel is bad, don't do it
+        landing_position = self.owner.position + 2
+        info = game.inspect_space(landing_position, ignore_racer=self.owner)
+        if info.has_trip or info.arrow_move < 0 or info.has_bomb:
+            return None
+
+        return game.rng.choice(opponents)
 
     def duel(self, game, source_event, opponent):
         duelist_roll = game.roll_die()
@@ -760,11 +777,10 @@ class FlipFlopPower(Power):
         if event.racer is not self.owner:
             return
 
-        target = self.choose_target(game)
+        target = game.decide(
+            self.owner, "swap", lambda: [None] + game.other_racers(self.owner), lambda: self.choose_swap(game)
+        )
         if target is None:
-            return
-
-        if not self.should_use_flip(game, target):
             return
 
         event.cancelled = True
@@ -777,6 +793,12 @@ class FlipFlopPower(Power):
             event,
             f"{self.owner.name} uses Flip Flop Power to switch with {target.name}."
         )
+
+    def choose_swap(self, game):
+        target = self.choose_target(game)
+        if target is None or not self.should_use_flip(game, target):
+            return None
+        return target
 
     def should_use_flip(self, game, target):
         # Avoid activating if it lets Scoocher immediately win.
@@ -833,7 +855,7 @@ class GamblerPower(Power):
         if event.racer is self.owner:
             return
 
-        if not self.should_save_roll(event.value):
+        if not game.decide(self.owner, "save roll", NO_YES, lambda: self.should_save_roll(event.value), event.value):
             return
 
         self.save_roll(event.value)
@@ -1154,12 +1176,9 @@ class HypnotistPower(Power):
         if event.racer is not self.owner:
             return
 
-        # Don't give away points with the warp
-        info = game.inspect_space(self.owner.position, ignore_racer=self.owner)
-        if info.points > 0:
-            return
-
-        target = self.choose_target(game)
+        target = game.decide(
+            self.owner, "hypnotize", lambda: [None] + game.other_racers(self.owner), lambda: self.choose_target(game)
+        )
         if target is None:
             return
 
@@ -1174,6 +1193,11 @@ class HypnotistPower(Power):
         )
 
     def choose_target(self, game):
+        # Don't give away points with the warp
+        info = game.inspect_space(self.owner.position, ignore_racer=self.owner)
+        if info.points > 0:
+            return None
+
         candidates = [
             racer for racer in game.racers
             if racer is not self.owner
@@ -1284,7 +1308,7 @@ class LegsPower(Power):
         if event.racer is not self.owner:
             return
 
-        if not self.should_use_legs(game):
+        if not game.decide(self.owner, "skip roll", NO_YES, lambda: self.should_use_legs(game), 5):
             return
 
         distance = 5
@@ -1419,11 +1443,11 @@ class MadBomberPower(Power):
         if self.owner.position in game.bombs:
             return
 
-        old_space = self.choose_bomb_to_move(game)
+        old_space = game.decide(
+            self.owner, "move bomb", lambda: [None] + sorted(self.get_my_bomb_spaces(game)),
+            lambda: self.choose_bomb_move(game)
+        )
         if old_space is None:
-            return
-
-        if not self.should_move_bomb_to_self(game, old_space):
             return
 
         del game.bombs[old_space]
@@ -1461,6 +1485,12 @@ class MadBomberPower(Power):
         game.log.append(
             f"{self.owner.name} advances 2 spaces because a bomb exploded."
         )
+
+    def choose_bomb_move(self, game):
+        old_space = self.choose_bomb_to_move(game)
+        if old_space is None or not self.should_move_bomb_to_self(game, old_space):
+            return None
+        return old_space
 
     def choose_bomb_to_move(self, game):
         bomb_spaces = self.get_my_bomb_spaces(game)
@@ -1516,7 +1546,10 @@ class MagicianPower(Power):
         current_roll = event.value
         rerolls_used = 0
 
-        while rerolls_used < 2 and self.should_reroll(game, current_roll, rerolls_used):
+        while rerolls_used < 2 and game.decide(
+            self.owner, "reroll", NO_YES,
+            lambda: self.should_reroll(game, current_roll, rerolls_used), current_roll
+        ):
             rerolls_used += 1
             current_roll = game.roll_die()
 
@@ -1812,7 +1845,7 @@ class RocketScientistPower(Power):
         if event.racer is not self.owner:
             return
 
-        if not self.should_use_power(game, event.value):
+        if not game.decide(self.owner, "double", NO_YES, lambda: self.should_use_power(game, event.value), event.value):
             self.using_power_this_turn = False
             return
 
@@ -1913,12 +1946,15 @@ class RubberBandPower(Power):
         if event.racer is not self.owner:
             return
 
-        target_position = self.choose_target_position(game)
+        ahead = [r.position for r in game.get_active_racers() if r.position > self.owner.position]
+        target_position = min(ahead, default=0) - 1
 
-        if target_position is None:
+        if target_position <= self.owner.position:
             return
 
-        if game.would_power_activation_finish_scoocher():
+        if not game.decide(
+            self.owner, "snap", NO_YES, lambda: self.should_snap(game), target_position - self.owner.position
+        ):
             return
 
         old_position = self.owner.position
@@ -1930,6 +1966,9 @@ class RubberBandPower(Power):
             event,
             f"{self.owner.name} uses Rubber Band Power to snap from {old_position} to {target_position}."
         )
+
+    def should_snap(self, game):
+        return self.choose_target_position(game) is not None and not game.would_power_activation_finish_scoocher()
 
     def choose_target_position(self, game):
         finish = game.track.length
@@ -2077,6 +2116,9 @@ class SixSevenPower(Power):
         super().__init__(owner)
         self.turns_taken = 0
 
+    def public_state(self):
+        return min(self.turns_taken / 6, 1.0), None
+
     def register(self, bus):
         bus.on(BeforeRollEvent, self.before_roll)
         bus.on(AfterMainEvent, self.after_turn)
@@ -2105,7 +2147,7 @@ class SixSevenPower(Power):
         if self.turns_taken < 6:
             return
 
-        if not self.should_use_power(game):
+        if not game.decide(self.owner, "skip roll", NO_YES, lambda: self.should_use_power(game), 6):
             return
 
         event.cancelled = True
@@ -2196,7 +2238,7 @@ class SuckerfishPower(Power):
         if distance <= 0:
             return
 
-        if not self.should_take_ride(game, event, distance):
+        if not game.decide(self.owner, "ride", NO_YES, lambda: self.should_take_ride(game, event, distance), distance):
             return
 
         old_position = self.owner.position
@@ -2273,10 +2315,9 @@ class ThirdWheelPower(Power):
         if event.racer is not self.owner:
             return
 
-        if game.would_power_activation_finish_scoocher():
-            return
-
-        target = self.choose_target_space(game)
+        target = game.decide(
+            self.owner, "join pair", lambda: [None] + self.pair_spaces(game), lambda: self.choose_target_space(game)
+        )
         if target is None:
             return
 
@@ -2292,7 +2333,15 @@ class ThirdWheelPower(Power):
             f"to space {target} with {info.racers[0].name} and {info.racers[1].name}."
         )
 
+    def pair_spaces(self, game):
+        """Every space holding exactly two other racers."""
+        spots = Counter(racer.position for racer in game.other_racers(self.owner))
+        return sorted(spot for spot, count in spots.items() if count == 2 and spot != self.owner.position)
+
     def choose_target_space(self, game):
+        if game.would_power_activation_finish_scoocher():
+            return None
+
         candidates = []
 
         for position in range(self.owner.position + 1, game.track.length):
@@ -2345,7 +2394,10 @@ class TrackerPower(Power):
         if self.previous_roll is None:
             return
 
-        if not self.should_use_tracker(game, self.previous_roll):
+        if not game.decide(
+            self.owner, "skip roll", NO_YES,
+            lambda: self.should_use_tracker(game, self.previous_roll), self.previous_roll
+        ):
             return
 
         event.cancelled = True
@@ -2413,9 +2465,6 @@ class TrafficCopPower(Power):
         if points <= 0:
             return
 
-        if game.would_power_activation_finish_scoocher():
-            return
-
         planned_moves = self.plan_moves(game, points)
 
         if not planned_moves:
@@ -2454,8 +2503,11 @@ class TrafficCopPower(Power):
     def plan_moves(self, game, points):
         planned_moves = {}
 
-        for _ in range(points):
-            action = self.choose_best_one_step_action(game, planned_moves)
+        for left in range(points, 0, -1):
+            action = game.decide(
+                self.owner, "direct traffic", lambda: [None] + self.one_step_actions(game, planned_moves),
+                lambda: self.choose_best_one_step_action(game, planned_moves), left
+            )
 
             if action is None:
                 break
@@ -2473,7 +2525,20 @@ class TrafficCopPower(Power):
 
         return planned_moves
 
+    def one_step_actions(self, game, planned_moves):
+        """Every (racer, 1 or -1) that can still be added to the plan."""
+        actions = []
+        for racer in game.other_racers(self.owner):
+            steps = planned_moves.get(racer.identifier, {}).get("steps", 0)
+            actions.append((racer, 1))
+            if racer.position + steps > 0:
+                actions.append((racer, -1))
+        return actions
+
     def choose_best_one_step_action(self, game, planned_moves):
+        if game.would_power_activation_finish_scoocher():
+            return None
+
         best_action = None
         best_score = 0
 
@@ -2672,23 +2737,12 @@ class WranglerPower(Power):
         if event.racer is not self.owner:
             return
 
-        if game.exact_finish_required_for(self.owner):
-            if self.owner.position + 3 > game.track.length:
-                return
-
-        info = game.inspect_space(self.owner.position + 3, ignore_racer=self.owner)
-        if info.has_trip:
-            return
-        if info.arrow_move < 0:
-            return
-        if info.has_bomb:
-            return
-
-        target = self.choose_trip_target(game)
+        target = game.decide(
+            self.owner, "wrangle",
+            lambda: [None] + [r for r in game.other_racers(self.owner) if not r.is_tripped],
+            lambda: self.choose_wrangle(game)
+        )
         if target is None:
-            return
-
-        if game.would_power_activation_finish_scoocher():
             return
 
         event.cancelled = True
@@ -2701,6 +2755,16 @@ class WranglerPower(Power):
 
         game.trip_racer(target, source="WranglerPower")
         game.move_racer(self.owner, 3, source="power")
+
+    def choose_wrangle(self, game):
+        if game.exact_finish_required_for(self.owner):
+            if self.owner.position + 3 > game.track.length:
+                return None
+
+        if lands_badly(game, self.owner, 3) or game.would_power_activation_finish_scoocher():
+            return None
+
+        return self.choose_trip_target(game)
 
     def choose_trip_target(self, game):
         candidates = [
@@ -2780,6 +2844,9 @@ class BiteMarkPower(PassingPower):
     def __init__(self, owner):
         super().__init__(owner)
         self.transformed = False
+
+    def public_state(self):
+        return float(self.transformed), None
 
     def register(self, bus):
         super().register(bus)
@@ -2876,9 +2943,11 @@ class CheatahPower(Power):
         if self.inactive() or event.racer is not self.owner:
             return
 
-        number, guess = self.pick_and_guess(game)
         seat = game.racers.index(self.owner)
         guesser = game.racers[seat - 1]
+        # The guess is made without knowing the number, so its value says nothing.
+        number = game.decide(self.owner, "set die", range(1, 7), lambda: self.pick_number(game))
+        guess = game.decide(guesser, "guess die", range(1, 7), lambda: self.guess_number(game))
 
         event.cancelled = True  # setting the die isn't rolling it
         event.forced_main_distance = 0 if guess == number else number
@@ -2890,22 +2959,26 @@ class CheatahPower(Power):
             f"{self.owner.name} secretly sets the die to {number}; {guesser.name}'s player guesses {guess}, {outcome}."
         )
 
-    def pick_and_guess(self, game):
+    def winning_numbers(self, game):
         spaces_left = game.track.length - self.owner.position
-
         if game.exact_finish_required_for(self.owner):
-            winners = [spaces_left] if spaces_left <= 6 else []
-        else:
-            winners = list(range(max(1, spaces_left), 7))
+            return [spaces_left] if spaces_left <= 6 else []
+        return list(range(max(1, spaces_left), 7))
 
-        # Several numbers win: every one is worth the same, so both sides pick evenly.
+    # When several numbers win, each is worth the same, so both sides pick evenly.
+
+    def pick_number(self, game):
+        winners = self.winning_numbers(game)
         if len(winners) > 1:
-            return game.rng.choice(winners), game.rng.choice(winners)
+            return game.rng.choice(winners)
+        return game.rng.choices(self.BLUFFS, weights=[1 / n for n in self.BLUFFS])[0]
 
+    def guess_number(self, game):
+        winners = self.winning_numbers(game)
+        if len(winners) > 1:
+            return game.rng.choice(winners)
         value = (len(self.BLUFFS) - 1) / sum(1 / n for n in self.BLUFFS)
-        number = game.rng.choices(self.BLUFFS, weights=[1 / n for n in self.BLUFFS])[0]
-        guess = game.rng.choices(self.BLUFFS, weights=[1 - value / n for n in self.BLUFFS])[0]
-        return number, guess
+        return game.rng.choices(self.BLUFFS, weights=[1 - value / n for n in self.BLUFFS])[0]
 
 
 class DivaPower(Power):
@@ -2922,7 +2995,7 @@ class DivaPower(Power):
         if not candidates:
             return
 
-        target = game.rng.choice(candidates)
+        target = game.decide(self.owner, "diva swap", candidates, lambda: game.rng.choice(candidates))
         old_position = self.owner.position
         self.owner.position, target.position = target.position, old_position
 
@@ -2975,6 +3048,9 @@ class HogKnightPower(Power):
     def __init__(self, owner):
         super().__init__(owner)
         self.rider = owner
+
+    def public_state(self):
+        return 0.0, self.rider
 
     def register(self, bus):
         bus.on(BeforeMainEvent, self.before_main)
@@ -3112,16 +3188,24 @@ class KingtripperPower(Power):
             return
 
         targets = [r for r in game.get_leaders() if r is not self.owner and not r.is_tripped]
-        if not targets or game.would_power_activation_finish_scoocher():
+        if not targets:
             return
 
-        target = game.rng.choice(targets)
+        target = game.decide(self.owner, "trip leader", [None] + targets, lambda: self.choose_target(game, targets))
+        if target is None:
+            return
+
         game.trip_racer(target, source="Kingtripper")
         self.activate_power(
             game,
             event,
             f"{self.owner.name} uses Kingtripper Power to trip {target.name}."
         )
+
+    def choose_target(self, game, targets):
+        if game.would_power_activation_finish_scoocher():
+            return None
+        return game.rng.choice(targets)
 
 
 class KrakenPower(Power):
@@ -3133,13 +3217,16 @@ class KrakenPower(Power):
         super().__init__(owner)
         self.used = False
 
+    def public_state(self):
+        return float(self.used), None
+
     def register(self, bus):
         bus.on(StartTurnEvent, self.start_turn)
 
     def start_turn(self, game, event):
         if self.used or self.inactive() or event.racer is not self.owner:
             return
-        if not self.should_grab(game):
+        if not game.decide(self.owner, "grab", NO_YES, lambda: self.should_grab(game)):
             return
 
         self.used = True
@@ -3214,12 +3301,13 @@ class MagicalAthletePower(PassingPower):
         )
 
     def drop_in(self, game, event):
-        others = [r for r in game.get_active_racers() if r is not self.owner]
+        others = game.other_racers(self.owner)
         if not others:
             return
 
+        target = game.decide(self.owner, "drop in", others, lambda: max(others, key=lambda r: r.position))
         old_position = self.owner.position
-        self.owner.position = max(r.position for r in others)
+        self.owner.position = target.position
         tripped = game.racers_at_position(self.owner.position, exclude=self.owner)
         for racer in tripped:
             game.trip_racer(racer, source="Magical Athlete")
@@ -3273,7 +3361,9 @@ class MolePower(Power):
     def before_roll(self, game, event):
         if self.inactive() or event.racer is not self.owner or event.cancelled:
             return
-        if not self.is_alone(game) or not self.should_tunnel(game):
+        if not self.is_alone(game):
+            return
+        if not game.decide(self.owner, "skip roll", NO_YES, lambda: self.should_tunnel(game), self.TUNNEL_DISTANCE):
             return
 
         event.cancelled = True
@@ -3376,7 +3466,9 @@ class ShowOffPower(Power):
             return
 
         highest = total = event.value
-        while self.should_roll_again(game, highest, total):
+        while game.decide(
+            self.owner, "roll again", NO_YES, lambda: self.should_roll_again(game, highest, total), total
+        ):
             roll = game.roll_die()
             total += roll
             game.log.append(f"{self.owner.name} shows off and rolls {roll}.")
@@ -3425,17 +3517,23 @@ class SoulmatePower(Power):
         super().__init__(owner)
         self.soulmate = None
 
+    def public_state(self):
+        return 0.0, self.soulmate
+
     def register(self, bus):
         bus.on(BeforeRaceEvent, self.before_race)
         bus.on(StartTurnEvent, self.start_turn)
 
     def before_race(self, game, event):
+        others = game.other_racers(self.owner)
+        self.soulmate = game.decide(self.owner, "soulmate", others, lambda: self.choose_soulmate(game, others))
+        game.log.append(f"{self.owner.name} picks {self.soulmate.name} as their soulmate.")
+
+    def choose_soulmate(self, game, others):
         # Joining these is a bad idea: they trip, eliminate or shove whoever is with them.
         hazards = (BabaYagaPower, MOUTHPower, HugeBabyPower)
-        others = [racer for racer in game.racers if racer is not self.owner]
         safe = [racer for racer in others if not any(racer.has_power(h) for h in hazards)]
-        self.soulmate = game.rng.choice(safe or others)
-        game.log.append(f"{self.owner.name} picks {self.soulmate.name} as their soulmate.")
+        return game.rng.choice(safe or others)
 
     def start_turn(self, game, event):
         if self.inactive() or event.racer is not self.owner or self.soulmate is None:
@@ -3572,7 +3670,12 @@ class TailPower(Power):
             return
 
         target = min(ahead) - 1
-        if target == self.owner.position or game.would_power_activation_finish_scoocher():
+        if target == self.owner.position:
+            return
+        if not game.decide(
+            self.owner, "snap", NO_YES,
+            lambda: not game.would_power_activation_finish_scoocher(), target - self.owner.position
+        ):
             return
 
         old_position = self.owner.position

@@ -51,7 +51,7 @@ def lineup_for(config, index):
     return lineup, rng.getrandbits(64), rng.getrandbits(64)
 
 
-def setup_game(config, index):
+def setup_game(config, index, keep_log=True):
     lineup, game_seed, aux_seed = lineup_for(config, index)
 
     # Powers should draw from game.rng. Seed the module-level `random` per game too
@@ -64,11 +64,12 @@ def setup_game(config, index):
         track=config.track,
         rng=random.Random(game_seed),
         places_to_award=config.places_to_award,
+        keep_log=keep_log,
     )
 
 
 def play_game(config, index):
-    game = setup_game(config, index)
+    game = setup_game(config, index, keep_log=False)
     record = {"game": index, "turns": 0, "stalled": False, "error": None, "racers": []}
 
     try:
