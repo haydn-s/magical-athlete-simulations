@@ -28,7 +28,7 @@ KINDS = (
     "dicemonger", "skip roll", "reroll", "roll again", "double", "save roll", "cheer", "duel", "swap",
     "hypnotize", "join pair", "move bomb", "snap", "ride", "direct traffic", "wrangle", "set die",
     "guess die", "diva swap", "trip leader", "grab", "drop in", "soulmate", "pick die",
-    "make reroll",
+    "make reroll", "copy power",
 )
 KIND_INDEX = {kind: i for i, kind in enumerate(KINDS)}
 
@@ -118,7 +118,8 @@ class Encoding:
         for racer in racers:
             level = 0.0
             for power in racer.powers:
-                level, other = power.public_state()
+                progressed, other = power.public_state()
+                level = max(level, progressed)
                 if other is not None:
                     attached.append(other)
             progress.append(level)
@@ -155,4 +156,6 @@ class Encoding:
             if crosswalk is not None and 0 < crosswalk - position <= LOOKAHEAD:
                 features[self.track_start + (crosswalk - position - 1) * width + 4] = 1.0
 
-        return array("f", features), array("h", [racer.identifier for racer in racers])
+        # A racer who gained a power shows as the racer it came from.
+        shown = [racer.identifier if racer.power_from is None else racer.power_from for racer in racers]
+        return array("f", features), array("h", shown)

@@ -14,13 +14,14 @@ from dataclasses import dataclass, field
 class Racer:
     name: str
     identifier: int
-    powers: list = field(default_factory=list)
+    powers: list = field(default_factory=list)  # its own first, then any it gained
     position: int = 0
     finished: bool = False
     eliminated: bool = False
     is_tripped: bool = False
     points: int = 0
     virus_skip_main_turn: bool = False
+    power_from: int | None = None  # identifier of the racer whose power it gained last
 
     def has_power(self, power_type):
         for power in self.powers:

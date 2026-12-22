@@ -161,7 +161,7 @@ class Game:
     places_to_award: int = 1
 
 
-    def __init__(self, racers, track, rng=None, places_to_award = 2, keep_log=True):
+    def __init__(self, racers, track, rng=None, places_to_award = 2, keep_log=True, deck=()):
         self.racers = racers
         self.track = track
         self.rng = rng or random.Random()
@@ -191,12 +191,13 @@ class Game:
         self.duels_this_chain = 0
         self.max_duels_per_chain = 20
         self.bombs = {}  # position -> owner
+        self.deck = deck  # roster entries a racer card can be drawn from; see draw_racer()
+        self.drawn = ()  # names of the ones drawn so far
 
     def holders(self, power_type):
         """
         Racers with a power, in seat order, including any who are out of the race.
-        Remembered, because the engine asks on every step. Clear power_holders if a
-        racer's powers ever change mid-race.
+        Remembered, because the engine asks on every step. gain_power() starts it afresh.
         """
         found = self.power_holders.get(power_type)
         if found is None:
@@ -297,25 +298,15 @@ class Game:
         return False
 
     def would_power_activation_finish_dicemonger(self):
-        dicemonger = self.get_active_dicemonger()
-
-        if dicemonger is None:
-            return False
-
         # ok, not finish, but put within a die roll of finishing
-        if dicemonger.position >= self.track.length - 7:
-            return True
+        return any(
+            dicemonger.position >= self.track.length - 7
+            for dicemonger in self.active_holders(DicemongerPower)
+        )
 
-        return False
-
-    def offer_dicemonger_reroll(self, roll_event):
-        dicemonger = self.get_active_dicemonger()
-
-        if dicemonger is None:
-            return
-
+    def offer_dicemonger_reroll(self, roll_event, dicemonger):
         racer, roll = roll_event.racer, roll_event.value
-        power = racer.powers[0] if racer.powers else None
+        power = power_to_ask(racer, "should_use_dicemonger_reroll")
 
         def should_reroll():
             if self.highest_roll(racer) == 1:
@@ -337,24 +328,22 @@ class Game:
             DicemongerRerollEvent(
                 racer=racer,
                 old_value=roll,
-                new_value=roll_event.value
+                new_value=roll_event.value,
+                dicemonger=dicemonger,
             )
         )
 
     def exact_finish_required_for(self, racer):
         if racer.finished or racer.eliminated:
             return False
+        return self.stickler_against(racer) is not None
 
-        sticklers = self.holders(SticklerPower)
-
-        # Stickler's card says "other racers", so Stickler is exempt.
-        if not sticklers or racer in sticklers:
-            return False
-
-        for other in sticklers:
-            if not other.finished and not other.eliminated:
-                return True
-        return False
+    def stickler_against(self, racer):
+        """A Stickler who makes this racer finish exactly. The card says "other racers"."""
+        for stickler in self.holders(SticklerPower):
+            if stickler is not racer and not stickler.finished and not stickler.eliminated:
+                return stickler
+        return None
 
     def would_overshoot_with_stickler(self, racer, distance):
         if not self.exact_finish_required_for(racer):
@@ -365,18 +354,8 @@ class Game:
     def would_overshoot_finish(self, position):
         return position > self.track.length
 
-    def get_single_active_racer_with_power(self, power_type):
-        # will only return 1. Don't look for powers there might be multiple of
-        for racer in self.holders(power_type):
-            if not racer.finished and not racer.eliminated:
-                return racer
-        return None
-
-    def get_active_stickler(self):
-        return self.get_single_active_racer_with_power(SticklerPower)
-
     def prevented_by_stickler(self, racer, attempted_distance):
-        stickler = self.get_active_stickler()
+        stickler = self.stickler_against(racer)
 
         if stickler:
             stickler_power = stickler.get_power(SticklerPower)
@@ -393,9 +372,6 @@ class Game:
             )
 
             self.emit(prevented_event)
-
-    def get_active_dicemonger(self):
-        return self.get_single_active_racer_with_power(DicemongerPower)
 
     def get_active_racers(self):
         return [
@@ -420,6 +396,9 @@ class Game:
             return
 
         if self.track.has_finished(racer.position):
+            if self.takes_a_dive(racer):
+                return
+
             racer.finished = True
 
             if racer not in self.finish_order:
@@ -434,6 +413,17 @@ class Game:
                 f"{racer.name} finishes in place {len(self.finish_order)}!"
             )
             self.emit(RacerFinishedEvent(racer=racer, place=len(self.finish_order)))
+
+    def takes_a_dive(self, racer):
+        """Whether a Doppelgangster eliminates this racer, about to finish 1st, instead."""
+        if self.finish_order:
+            return False
+        for doppelgangster in self.active_holders(DoppelgangsterPower):
+            power = doppelgangster.get_power(DoppelgangsterPower)
+            if not power.used:
+                power.take_a_dive(self, racer)
+                return True
+        return False
 
     def emit(self, event):
         for _, callback in self.event_bus.listeners[type(event)]:
@@ -489,9 +479,15 @@ class Game:
         roll_event.value = self.roll_die(racer)
         roll_event.dice = (roll_event.value,)
 
+    def saboteur_against(self, racer, dice):
+        """The Saboteur who sends this racer's main move backward for these dice. One is enough."""
+        if 3 not in dice:
+            return None
+        return next((r for r in self.active_holders(LeSaboteurPower) if r is not racer), None)
+
     def is_sabotaged(self, racer, dice):
         """Whether these dice would send the racer's main move backward."""
-        return 3 in dice and any(r is not racer for r in self.active_holders(LeSaboteurPower))
+        return self.saboteur_against(racer, dice) is not None
 
     def current_racer(self) -> Racer:
         return self.racers[self.turn_index]
@@ -589,7 +585,8 @@ class Game:
         self.emit(roll_event)
 
         # Dicemonger reroll chance here
-        self.offer_dicemonger_reroll(roll_event)
+        for dicemonger in self.active_holders(DicemongerPower):
+            self.offer_dicemonger_reroll(roll_event, dicemonger)
         final_roll_event = FinalRollEvent(
             racer=racer,
             value=roll_event.value,
@@ -642,14 +639,10 @@ class Game:
             direction = -1
             steps = abs(steps)
 
-        stickler = self.get_active_stickler()
-
         if (
-                stickler is not None
-                and stickler is not racer
-                and direction > 0
-                and self.track.has_finished(racer.position + steps)
-                and racer.position + steps != self.track.length
+                direction > 0
+                and self.would_overshoot_finish(racer.position + steps)
+                and self.stickler_against(racer) is not None
         ):
             self.prevented_by_stickler(racer, steps)
             return
@@ -814,8 +807,13 @@ class Game:
     def can_continue(self):
         return not self.race_over() and self.turn_number < self.MAX_TURNS
 
-    def run_race(self):
+    def start_race(self):
+        """Everything that happens before the first turn."""
+        self.emit(SetUpEvent())
         self.emit(BeforeRaceEvent())
+
+    def run_race(self):
+        self.start_race()
         while self.can_continue():
             self.take_turn()
 
@@ -855,6 +853,34 @@ class Game:
         for racer in self.racers:
             for power in racer.powers:
                 power.register(self.event_bus)
+
+    def gain_power(self, racer, source, instead=False):
+        """
+        Give a racer the power on another racer's card, as new. Powers that racer gained
+        itself stay behind. instead=True swaps it for the racer's own power.
+
+        The lists it goes into are replaced, never changed: an event being sent doesn't
+        reach the new power, and a turn can still be taken back (see rl.race.Checkpoint).
+        """
+        gained = [type(power)(racer) for power in source.powers[:1]]
+        racer.powers = gained if instead else racer.powers + gained
+        swapped = len(source.powers) == 1 and source.power_from is not None
+        racer.power_from = source.power_from if swapped else source.identifier
+
+        self.event_bus = self.event_bus.copy()
+        self.power_holders = {}
+        for power in gained:
+            power.register(self.event_bus)
+
+    def draw_racer(self):
+        """Draw the card of a racer that isn't in this race, or None if there are none left."""
+        taken = {racer.name for racer in self.racers}.union(self.drawn)
+        cards = [entry for entry in self.deck if entry.name not in taken]
+        if not cards:
+            return None
+        card = self.rng.choice(cards)
+        self.drawn += (card.name,)
+        return card.make()
 
     def get_leaders(self):
         active_racers = [

@@ -9,7 +9,7 @@ hold a choice, so this is cheap, and it needs no threads or changes to powers.
 """
 import random
 
-from Events import BeforeRaceEvent, RaceEndEvent
+from Events import RaceEndEvent
 from rl.encoding import HEURISTIC, KIND_INDEX, RANDOM, Encoding
 from sim.runner import setup_game
 
@@ -72,12 +72,15 @@ class Checkpoint:
 
     def __init__(self, game):
         self.game = game
-        # A power with nothing but its owner has no state to save.
-        self.powers = [p for racer in game.racers for p in racer.powers if len(p.__dict__) > 1]
+        self.event_bus = None
         self.save()
 
     def save(self):
         game = self.game
+        if game.event_bus is not self.event_bus:  # new at the start, and when a racer gains a power
+            self.event_bus = game.event_bus
+            # A power with nothing but its owner has no state to save.
+            self.powers = [p for racer in game.racers for p in racer.powers if len(p.__dict__) > 1]
         self.game_state = game.__dict__.copy()
         for name in self.CONTAINERS:
             self.game_state[name] = self.game_state[name].copy()
@@ -188,7 +191,7 @@ class Race:
         while True:
             try:
                 if not self.started:
-                    game.emit(BeforeRaceEvent())
+                    game.start_race()
                     self.started = True
                 elif game.can_continue():
                     game.take_turn()

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from Basics import Game, racer_score
 
-from sim import settings
+from sim import roster, settings
 from sim.stats import Tally
 
 
@@ -41,6 +41,16 @@ class BatchConfig:
             raise ValueError(f"Need {open_seats} racers from the pool but only {len(self.pool)} are available.")
 
 
+def deck_for(config):
+    """
+    The racer cards Mush draws from: the pool, minus whoever is in the race. A pool that
+    fills every seat has none to spare, so then it's the rest of Mush's own box.
+    """
+    if len(config.pool) > config.racers_per_game - len(config.focus):
+        return config.pool
+    return tuple(entry for entry in roster.ROSTER.values() if entry.expansion == roster.SECOND_WIND)
+
+
 def lineup_for(config, index):
     """Seat order and seeds for one game. Depends only on (seed, index, pool, focus)."""
     rng = random.Random(f"{config.seed}:{index}")
@@ -65,6 +75,7 @@ def setup_game(config, index, keep_log=True):
         rng=random.Random(game_seed),
         places_to_award=config.places_to_award,
         keep_log=keep_log,
+        deck=deck_for(config),
     )
 
 
