@@ -35,6 +35,13 @@ class EventBus:
         #    "len", len(self.listeners[event_type])
         #)
 
+    def copy(self):
+        """The same listeners in new lists, so adding some leaves an event being sent alone."""
+        bus = EventBus()
+        for event_type, listeners in self.listeners.items():
+            bus.listeners[event_type] = listeners.copy()
+        return bus
+
     def emit(self, game, event):
         event_type = type(event)
 
@@ -163,6 +170,10 @@ class PowerActivatedEvent(Event):
     cancelled: bool = False
 
 @dataclass
+class SetUpEvent(Event):
+    """Before BeforeRaceEvent, so a power copied now can still act before the race."""
+
+@dataclass
 class BeforeRaceEvent(Event):
     pass
 
@@ -197,6 +208,7 @@ class DicemongerRerollEvent(Event):
     racer: "Racer"
     old_value: int
     new_value: int
+    dicemonger: "Racer | None" = None  # whose deal it was
 
 @dataclass
 class FinalRollEvent(DiceEvent):

@@ -81,7 +81,8 @@ def record_game(config, index):
 
     seat_of = {id(r): i for i, r in enumerate(game.racers)}
     crosswalk = next(
-        (p.crosswalk_position for r in game.racers for p in r.powers if isinstance(p, CrossingGuardPower)),
+        (p.crosswalk_position for r in game.racers for p in r.powers
+         if isinstance(p, CrossingGuardPower) and p.crosswalk_position is not None),
         None,
     )
     return {

@@ -50,7 +50,7 @@ Racer names ignore case and punctuation, so `--focus mouth` finds M.O.U.T.H.
 
 ### Second Wind expansion
 
-30 of the 36 *Magical Athlete: Second Wind* racers and the Whirly World track are
+33 of the 36 *Magical Athlete: Second Wind* racers and the Whirly World track are
 in. The racers are opt-in, so runs without them still match your earlier results:
 
 ```bash
@@ -62,7 +62,7 @@ races them alone. In the viewer's New run form, use **Add Second Wind**.
 
 | Not in yet | Why |
 | --- | --- |
-| Doppelgangster, Mush, Null, Understudy | copy, gain or remove powers |
+| Null | takes powers away from racers ahead |
 | Twisty Twirl | plays like Mild Mile until the Twist cards are in |
 | Re-Runner, Switcharoo | only matter across several races or players |
 
@@ -83,10 +83,19 @@ Things to know when reading results:
   of that move trips it again, so its next roll is doubled too.
 - A race Spoilsport cancels has no winner, unless someone had already finished. So
   win rates in runs with Spoilsport add up to a little under 100%.
+- Understudy copies whichever racer earned it the most points in test races, from the
+  list in `UnderstudyPower.FAVORITES`. It ends up strong because it copies the best.
+- Mush draws from the racers in the pool that aren't in the race. If the pool has none
+  to spare, it draws from all of Second Wind. A power that acts before the race, such
+  as Nepo Baby's, does nothing once drawn.
+- If Mush has several powers that take the place of a roll, only the first it uses in a
+  turn counts.
+- Doppelgangster's power works once per race. The next racer to finish is 1st as usual.
 - Next to Stunner, Skipper and Genius could take extra turns forever. After 10 that
   leave everyone exactly where they were, play passes on.
 - About 1 race in 6,000 with the expansion still stalls, because nobody next to
-  Stunner can move (with Gunk and The Hose, say). They're reported as stalled.
+  Stunner can move (with Gunk and The Hose, say), or because the only racer left has
+  Hare's power, which never moves alone in the lead. They're reported as stalled.
 
 ### Investigating one game
 
@@ -244,7 +253,7 @@ combination, up to 50). `python -m sim sweep --list` shows what's tunable:
 | `RubberBand.MIN_GAIN` | 4 |
 | `Sisyphus.STARTING_POINTS` | 4 |
 | `Suckerfish.MIN_RIDE_DISTANCE` | 4 |
-| Second Wind | 17 more, such as `Kraken.GRAB_DISTANCE` and `SpeedDemon.CARRIED_POINTS` |
+| Second Wind | 18 more, such as `Kraken.GRAB_DISTANCE` and `SpeedDemon.CARRIED_POINTS` |
 
 To make another number tunable, move it into a class attribute in capitals and
 read it as `self.NAME` in the power:
@@ -266,7 +275,7 @@ start a **New run from this**, which keeps the changed setting. Use
 
 `rl/` turns the simulator into a multi-agent reinforcement learning environment.
 An agent makes the choices the cards give players during a race: whether to reroll,
-who to swap with, where to move a bomb, and so on (25 kinds, about 19 per race).
+who to swap with, where to move a bomb, and so on (26 kinds, about 19 per race).
 Everything else plays by the same rules and dice as `python -m sim run`.
 
 ```python
@@ -290,7 +299,7 @@ if __name__ == "__main__":  # needed, because workers are separate processes
   pick, or `RANDOM` for any legal one.
 - **What an agent sees.** `env.encoding.feature_names()` lists every feature. Seats
   are relative to the player choosing, and `racer_ids` says who's racing, for an
-  embedding. Hidden information stays hidden: whoever guesses BiteMark's die isn't
+  embedding. A racer who gained a power shows as the racer it came from. Hidden information stays hidden: whoever guesses BiteMark's die isn't
   told the number.
 - **Rewards** are the race's points, as they're scored.
 - **Reproducible.** Results depend on the seed and the actions, never on the number

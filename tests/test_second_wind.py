@@ -7,11 +7,13 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from Basics import Game, Track, TrackSpace
-from Events import BeforeRaceEvent, RollEvent
-from Powers import CheatahPower
+from Events import RollEvent
+from Powers import CheatahPower, UnderstudyPower
+from rl.encoding import HEURISTIC, Encoding
+from rl.race import Race
 from sim import batch, roster, tracks
 from sim.roster import SECOND_WIND
-from sim.runner import run_batch
+from sim.runner import deck_for, play_game, run_batch
 from sim.tracks import TrackError, track_from_spec
 
 
@@ -32,12 +34,16 @@ class ScriptedDice(random.Random):
         return options[0]
 
 
-def race(names, positions=None, rolls=(), track=None, start=False, places=2):
-    """A game with these racers seated in order. start=True fires the before-race powers."""
+def race(names, positions=None, rolls=(), track=None, start=False, places=2, deck=()):
+    """
+    A game with these racers seated in order. start=True fires the before-race powers.
+    `deck` names the racer cards to draw, first one first.
+    """
     racers = [roster.lookup(name).make() for name in names]
-    game = Game(racers, track or Track(name="Plain", length=30), rng=ScriptedDice(rolls), places_to_award=places)
+    game = Game(racers, track or Track(name="Plain", length=30), rng=ScriptedDice(rolls), places_to_award=places,
+                deck=tuple(roster.lookup(name) for name in deck))
     if start:
-        game.emit(BeforeRaceEvent())
+        game.start_race()
     for racer, position in zip(racers, positions or []):
         racer.position = position
     return game, racers
@@ -601,15 +607,15 @@ class RosterTest(unittest.TestCase):
     def test_expansion_is_opt_in(self):
         default = {e.name for e in roster.default_pool()}
         second_wind = {e.name for e in roster.ROSTER.values() if e.expansion == SECOND_WIND}
-        self.assertEqual(len(second_wind), 30)
+        self.assertEqual(len(second_wind), 33)
         self.assertFalse(default & second_wind)
         self.assertEqual(len(default), 54)
 
     def test_expansion_name_selects_all_its_racers(self):
         everyone, _, _ = roster.build_pool(include=["second-wind"])
-        self.assertEqual(len(everyone), 84)
+        self.assertEqual(len(everyone), 87)
         only, _, _ = roster.build_pool(only=["Second Wind"], exclude=["Diva"])
-        self.assertEqual(len(only), 29)
+        self.assertEqual(len(only), 32)
 
 
 class PenguinTest(unittest.TestCase):
@@ -777,6 +783,262 @@ class SpoilsportTest(unittest.TestCase):
                 if finishers < 2 and spoilsport["points"] >= 3 and not spoilsport["finished"]:
                     cancelled += 1
         self.assertGreater(cancelled, 20)
+
+
+def powers(racer):
+    return [type(power).__name__.removesuffix("Power") for power in racer.powers]
+
+
+class UnderstudyTest(unittest.TestCase):
+    def test_copies_a_racer_in_this_race(self):
+        game, racers = race(["Understudy", "Legs", "Gunk"], [0, 9, 9], start=True)  # the best one on its list
+        self.assertEqual([powers(r) for r in racers], [["Legs"], ["Legs"], ["Gunk"]])
+        game.take_turn()
+        self.assertEqual(racers[0].position, 5)
+        game, racers = race(["Understudy", "Banana", "Blimp"], start=True)  # none of them on the list
+        self.assertEqual(powers(racers[0]), ["Banana"])
+
+    def test_the_player_chooses(self):
+        game, racers = race(["Understudy", "Scoocher", "Gunk"])
+        asked = []
+        game.decider = lambda game, racer, kind, options, *rest: asked.append((racer.name, kind, options)) or options[1]
+        game.start_race()
+        self.assertEqual(asked, [("Understudy", "copy power", racers[1:])])
+        self.assertEqual(powers(racers[0]), ["Gunk"])
+
+    def test_copied_powers_work_before_the_race(self):
+        game, racers = race(["Understudy", "NepoBaby"], track=tracks.lookup("whirly"), start=True)
+        self.assertEqual(positions(racers), [12, 12])
+        game, racers = race(["Understudy", "Sisyphus"], start=True)
+        self.assertEqual([r.points for r in racers], [4, 4])
+
+    def test_the_favorites_are_all_different_powers(self):
+        favorites = UnderstudyPower.FAVORITES
+        self.assertEqual(len(set(favorites)), len(favorites))
+        self.assertNotIn(UnderstudyPower, favorites)
+
+
+class SamePowerTwiceTest(unittest.TestCase):
+    """Until Understudy, no two racers in a race could have the same power."""
+
+    def copied(self, name, spots, rolls=(), others=("Powerless",), track=None):
+        """[others..., Understudy with that racer's power, the racer]"""
+        game, racers = race([*others, "Understudy", name], rolls=rolls, track=track)
+        choose(game, {"copy power": racers[-1]})
+        game.start_race()
+        game.decider = None
+        for racer, spot in zip(racers, spots):
+            racer.position = spot
+        return game, racers
+
+    def test_gunk_slows_twice(self):
+        game, racers = self.copied("Gunk", [0, 9, 9], [5])
+        game.take_turn()
+        self.assertEqual(racers[0].position, 3)
+
+    def test_sticklers_stop_each_other(self):
+        game, racers = self.copied("Stickler", [28, 28, 28], [3, 3, 2])
+        for _ in range(3):
+            game.take_turn()
+        self.assertEqual(positions(racers), [28, 28, 30])
+
+    def test_saboteurs_do_not_cancel_out(self):
+        game, racers = self.copied("LeSaboteur", [10, 9, 9], [3, 3])
+        game.take_turn()
+        self.assertEqual(racers[0].position, 7)
+        game.take_turn()  # and each is sabotaged by the other
+        self.assertEqual(racers[1].position, 6)
+
+    def test_each_dicemonger_deals_once(self):
+        game, racers = self.copied("Dicemonger", [0, 9, 12], [1, 2, 5])
+        game.take_turn()
+        self.assertEqual(positions(racers), [5, 10, 13])
+        game, racers = self.copied("Dicemonger", [0, 9, 12], [1, 5])  # only the one who dealt moves
+        game.take_turn()
+        self.assertEqual(positions(racers), [5, 10, 12])
+
+    def test_dominoes_do_not_topple_each_other_forever(self):
+        game, racers = self.copied("Domino", [4, 5, 6])
+        game.trip_racer(racers[1])
+        self.assertEqual([r.is_tripped for r in racers], [True, False, False])
+
+    def test_stunners_and_party_poopers(self):
+        game, racers = self.copied("Stunner", [5, 6, 6])
+        game.take_turn()
+        game.take_turn()
+        self.assertEqual(positions(racers), [6, 7, 6])
+        game, racers = self.copied("PartyPooper", [0, 9, 12], [6, 2])
+        game.take_turn()
+        self.assertEqual(positions(racers), [2, 10, 13])
+
+
+class MushTest(unittest.TestCase):
+    def test_draws_on_a_one_or_two(self):
+        for roll, drawn in ((1, True), (2, True), (3, False), (6, False)):
+            with self.subTest(roll=roll):
+                game, racers = race(["Mush", "Powerless"], rolls=[roll], deck=["Banana"])
+                game.take_turn()
+                self.assertEqual(powers(racers[0]), ["Mush", "Banana"] if drawn else ["Mush"])
+        game, racers = race(["Powerless", "Mush"], rolls=[1], deck=["Banana"])  # someone else's 1
+        game.take_turn()
+        self.assertEqual(powers(racers[1]), ["Mush"])
+
+    def test_the_new_power_counts_for_this_move(self):
+        for card, roll, end in (("Alchemist", 1, 4), ("Gloth", 2, 1), ("Blimp", 2, 5)):
+            with self.subTest(card=card):
+                game, racers = race(["Mush", "Powerless"], rolls=[roll], deck=[card])
+                game.take_turn()
+                self.assertEqual(racers[0].position, end)
+
+    def test_powers_add_up_and_cards_run_out(self):
+        game, racers = race(["Mush", "Gunk"], [0, 20], [2] * 4, deck=["Gunk", "Coach", "Cheerleader"])
+        for _ in range(3):  # Gunk is in the race, so it's never drawn
+            game.turn_index = 0
+            game.take_turn()
+        self.assertEqual(powers(racers[0]), ["Mush", "Coach", "Cheerleader"])
+
+    def test_before_race_powers_come_too_late(self):
+        for card in ("NepoBaby", "Sisyphus", "Soulmate", "CrossingGuard", "MadBomber", "Understudy"):
+            with self.subTest(card=card):
+                game, racers = race(["Mush", "Powerless"], [0, 3], [2, 1, 3, 4], deck=[card])
+                for _ in range(4):
+                    game.take_turn()
+                self.assertEqual((positions(racers), racers[0].points), ([5, 8], 0))
+
+    def test_only_one_power_replaces_a_roll(self):
+        game, racers = race(["Mush", "Powerless"], [0, 20], [1, 1, 2], deck=["Legs", "FlipFlop"])
+        choose(game, {"skip roll": False, "swap": None})
+        game.take_turn()
+        game.turn_index = 0
+        game.take_turn()
+        self.assertEqual(powers(racers[0]), ["Mush", "Legs", "FlipFlop"])
+        game.turn_index = 0
+        choose(game, {"skip roll": True, "swap": racers[1]})
+        start = racers[0].position
+        game.take_turn()
+        self.assertEqual(positions(racers), [start + 5, 20])  # no swap on top
+
+    def test_hare_alone_in_the_lead_stops_legs(self):
+        game, racers = race(["Mush", "Powerless"], [9, 0])
+        for card in ("Legs", "Hare"):
+            game.gain_power(racers[0], roster.lookup(card).make())
+        game.take_turn()
+        self.assertEqual(racers[0].position, 9)
+
+    def test_gained_powers_are_not_passed_on(self):
+        game, racers = race(["Mush", "Doppelgangster"], [0, 0], [1], deck=["Banana"])
+        game.take_turn()
+        racers[0].position = 29
+        game.move_racer(racers[0], 1)
+        self.assertEqual(powers(racers[1]), ["Doppelgangster", "Mush"])
+
+    def test_scoocher_moves_for_the_draw(self):
+        game, racers = race(["Mush", "Scoocher"], [0, 9], [1, 1], deck=["Banana"])
+        game.take_turn()
+        self.assertEqual(racers[1].position, 10)
+
+    def test_draws_from_the_pool_or_else_the_expansion(self):
+        config, _ = batch.build_config(games=1, include=["second-wind"], focus=["Mush"])
+        self.assertEqual(deck_for(config), config.pool)
+        config, _ = batch.build_config(games=1, only=["Mush", "Gunk", "Legs"], players=3)
+        self.assertEqual({entry.expansion for entry in deck_for(config)}, {SECOND_WIND})
+
+
+class DoppelgangsterTest(unittest.TestCase):
+    def test_eliminates_the_winner_and_takes_their_power(self):
+        game, racers = race(["Legs", "Doppelgangster", "Powerless"], [27, 9, 3])
+        game.take_turn()
+        winner, doppelgangster, _ = racers
+        self.assertEqual((winner.finished, winner.eliminated, winner.points), (False, True, 0))
+        self.assertEqual((game.finish_order, game.race_over()), ([], False))
+        self.assertEqual(powers(doppelgangster), ["Doppelgangster", "Legs"])
+        game.take_turn()
+        self.assertEqual(doppelgangster.position, 14)
+
+    def test_only_once(self):
+        game, racers = race(["Powerless", "Doppelgangster", "Powerless", "Powerless"], [29, 9, 29, 0], [2, 1, 2])
+        for _ in range(3):
+            game.take_turn()
+        self.assertEqual([r.points for r in racers], [0, 0, 5, 0])
+        self.assertEqual(game.finish_order, [racers[2]])
+
+    def test_eliminates_itself(self):
+        game, racers = race(["Doppelgangster", "Powerless"], [29, 29], [2, 2])
+        game.take_turn()
+        self.assertTrue(racers[0].eliminated)
+        game.take_turn()
+        self.assertEqual([r.points for r in racers], [0, 5])
+
+    def test_leaves_later_places_alone(self):
+        game, racers = race(["Powerless", "Doppelgangster", "Powerless"], [29, 9, 0], [2])
+        racers[2].finished = True
+        game.finish_order.append(racers[2])
+        game.take_turn()
+        self.assertEqual((racers[0].finished, racers[0].points), (True, 3))
+        game, racers = race(["Powerless", "Doppelgangster"], [29, 9], [2])
+        racers[1].eliminated = True
+        game.take_turn()
+        self.assertTrue(racers[0].finished)
+
+    def test_the_power_is_as_new(self):
+        game, racers = race(["Kraken", "Doppelgangster", "Powerless"], [29, 0, 9], [2, 1])
+        racers[0].powers[0].used = True
+        choose(game, {"grab": True})
+        game.take_turn()
+        game.take_turn()
+        self.assertEqual(racers[2].position, 0)  # grabbed, though Kraken had used it up
+
+    def test_riding_along_can_still_win(self):
+        game, racers = race(["Powerless", "Suckerfish", "Doppelgangster"], [29, 29, 0], [2])
+        choose(game, {"ride": True})
+        game.take_turn()
+        self.assertTrue(racers[0].eliminated)
+        self.assertEqual(racers[1].position, 29)  # the racer it would ride with never arrived
+
+    def test_scoocher_can_win_on_the_dive(self):
+        game, racers = race(["Powerless", "Doppelgangster", "Scoocher"], [29, 0, 29], [2])
+        game.take_turn()
+        self.assertEqual((racers[0].eliminated, racers[2].points), (True, 5))
+
+    def test_understudy_can_make_two_of_them(self):
+        game, racers = race(["Powerless", "Understudy", "Doppelgangster", "Powerless"], rolls=[2, 1, 1, 2])
+        choose(game, {"copy power": racers[2]})
+        game.start_race()
+        racers[0].position = racers[3].position = 29
+        for _ in range(4):
+            game.take_turn()
+        self.assertTrue(racers[0].eliminated and racers[3].eliminated)
+        self.assertEqual(game.finish_order, [])
+
+
+class GainedPowersInBatchesTest(unittest.TestCase):
+    FOCUS = ["Doppelgangster", "Mush", "Understudy"]
+
+    def test_gained_powers_do_not_leak_between_races(self):
+        config, _ = batch.build_config(games=40, seed=3, track="whirly", include=["second-wind"], focus=self.FOCUS)
+        first = [play_game(config, g) for g in range(40)]
+        self.assertEqual([play_game(config, g) for g in reversed(range(40))], first[::-1])
+        self.assertFalse([record["error"] for record in first if record["error"]])
+
+    def test_agents_can_take_back_a_turn_that_gained_a_power(self):
+        config, _ = batch.build_config(games=300, seed=3, track="wild", include=["second-wind"], focus=self.FOCUS)
+        paused = Race(config)
+        for number in range(300):
+            paused.reset(number)
+            while not paused.over:
+                paused.step(HEURISTIC)
+            expected = [(r["name"], r["points"], r["finished"]) for r in play_game(config, number)["racers"]]
+            self.assertEqual([(r.name, r.points, r.finished) for r in paused.game.racers], expected)
+
+    def test_agents_see_where_a_power_came_from(self):
+        game, racers = race(["Understudy", "Gunk", "Mush"], deck=["Banana"])
+        choose(game, {"copy power": racers[1]})
+        game.start_race()
+        encoding = Encoding(game.track, 3)
+        gunk, mush, banana = (roster.lookup(name).identifier for name in ("Gunk", "Mush", "Banana"))
+        self.assertEqual(list(encoding.observe(game, 0, "ride", 0)[1]), [gunk, gunk, mush])
+        game.gain_power(racers[2], game.draw_racer())
+        self.assertEqual(list(encoding.observe(game, 0, "ride", 0)[1]), [gunk, gunk, banana])
 
 
 class SoakTest(unittest.TestCase):

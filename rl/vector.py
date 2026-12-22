@@ -23,6 +23,7 @@ from array import array
 from rl.encoding import Encoding
 from rl.race import Race
 from sim import batch, settings
+from sim.runner import deck_for
 
 # name -> (ctypes code, format, length of each environment's row)
 ARRAYS = {
@@ -155,7 +156,7 @@ class VecEnv:
         self.encoding = Encoding(config.track, config.racers_per_game)
         self.num_actions = self.encoding.num_actions
         self.num_features = self.encoding.num_features
-        self.num_racer_ids = 1 + max(entry.identifier for entry in config.pool + config.focus)
+        self.num_racer_ids = 1 + max(entry.identifier for entry in config.pool + config.focus + deck_for(config))
 
         buffers = {}
         for name, (ctype, code, row_shape) in ARRAYS.items():
