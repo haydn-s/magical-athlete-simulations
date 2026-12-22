@@ -50,7 +50,7 @@ Racer names ignore case and punctuation, so `--focus mouth` finds M.O.U.T.H.
 
 ### Second Wind expansion
 
-33 of the 36 *Magical Athlete: Second Wind* racers and the Whirly World track are
+34 of the 36 *Magical Athlete: Second Wind* racers and the Whirly World track are
 in. The racers are opt-in, so runs without them still match your earlier results:
 
 ```bash
@@ -62,7 +62,6 @@ races them alone. In the viewer's New run form, use **Add Second Wind**.
 
 | Not in yet | Why |
 | --- | --- |
-| Null | takes powers away from racers ahead |
 | Twisty Twirl | plays like Mild Mile until the Twist cards are in |
 | Re-Runner, Switcharoo | only matter across several races or players |
 
@@ -91,6 +90,12 @@ Things to know when reading results:
 - If Mush has several powers that take the place of a roll, only the first it uses in a
   turn counts.
 - Doppelgangster's power works once per race. The next racer to finish is 1st as usual.
+- Null works from where everyone stands, so powers go and come back as soon as anyone
+  moves. If Null passes Banana, Banana has its power back in time to trip Null. The
+  built-in play doesn't plan around Null.
+- Ahead of Null, whoever rides the hog keeps the +2, as it's a separate piece. Rocket
+  Scientist still trips if it doubled its roll before passing Null. Gloth gets no points
+  for a slow race if it's ahead of Null at the end.
 - Next to Stunner, Skipper and Genius could take extra turns forever. After 10 that
   leave everyone exactly where they were, play passes on.
 - About 1 race in 6,000 with the expansion still stalls, because nobody next to
@@ -253,7 +258,7 @@ combination, up to 50). `python -m sim sweep --list` shows what's tunable:
 | `RubberBand.MIN_GAIN` | 4 |
 | `Sisyphus.STARTING_POINTS` | 4 |
 | `Suckerfish.MIN_RIDE_DISTANCE` | 4 |
-| Second Wind | 18 more, such as `Kraken.GRAB_DISTANCE` and `SpeedDemon.CARRIED_POINTS` |
+| Second Wind | 19 more, such as `Kraken.GRAB_DISTANCE` and `SpeedDemon.CARRIED_POINTS` |
 
 To make another number tunable, move it into a class attribute in capitals and
 read it as `self.NAME` in the power:

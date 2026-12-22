@@ -161,6 +161,7 @@ class Game:
     places_to_award: int = 1
 
 
+    # Python reads an object's fields faster while it has 30 or fewer. One more made races 10% slower.
     def __init__(self, racers, track, rng=None, places_to_award = 2, keep_log=True, deck=()):
         self.racers = racers
         self.track = track
@@ -177,8 +178,7 @@ class Game:
         self.decider = None  # answers players' choices in place of the built-in play; see decide()
         self.log = [] if keep_log else NoLog()
         self.power_holders = {}  # power type -> racers with it; see holders()
-        self.pending_events = []
-        self.power_stack_depth = 0
+        self.nulls = self.holders(NullPower)
         self.register_powers()
         self.seen_chain_states = set()
         self.seen_track_states = set()
@@ -204,6 +204,20 @@ class Game:
             found = [racer for racer in self.racers if racer.has_power(power_type)]
             self.power_holders[power_type] = found
         return found
+
+    def powers_are_off(self, racer, at=None):
+        """
+        Whether a Null behind this racer takes its powers away. `at` asks about another space.
+        It works from positions alone, so powers go and come back the moment anyone moves.
+        A Null who is behind the others keeps its own power and takes theirs.
+        """
+        if not self.nulls:
+            return False
+        position = racer.position if at is None else at
+        return any(
+            null.position < position and null is not racer and not null.finished and not null.eliminated
+            for null in self.nulls
+        )
 
     def decide(self, racer, kind, options, default, value=0):
         """
@@ -287,10 +301,7 @@ class Game:
         }
 
     def would_power_activation_finish_scoocher(self):
-        for racer in self.holders(ScoocherPower):
-            if racer.finished or racer.eliminated:
-                continue
-
+        for racer in self.active_holders(ScoocherPower):
             # ok, not finish, but put within a die roll of finishing
             if racer.position >= self.track.length - 7:
                 return True
@@ -306,7 +317,7 @@ class Game:
 
     def offer_dicemonger_reroll(self, roll_event, dicemonger):
         racer, roll = roll_event.racer, roll_event.value
-        power = power_to_ask(racer, "should_use_dicemonger_reroll")
+        power = power_to_ask(self, racer, "should_use_dicemonger_reroll")
 
         def should_reroll():
             if self.highest_roll(racer) == 1:
@@ -340,8 +351,8 @@ class Game:
 
     def stickler_against(self, racer):
         """A Stickler who makes this racer finish exactly. The card says "other racers"."""
-        for stickler in self.holders(SticklerPower):
-            if stickler is not racer and not stickler.finished and not stickler.eliminated:
+        for stickler in self.active_holders(SticklerPower):
+            if stickler is not racer:
                 return stickler
         return None
 
@@ -426,13 +437,27 @@ class Game:
         return False
 
     def emit(self, event):
-        for _, callback in self.event_bus.listeners[type(event)]:
-            callback(self, event)
+        listeners = self.event_bus.listeners[type(event)]
+        if not self.nulls:
+            for _, callback, _ in listeners:
+                callback(self, event)
+            return event
+
+        # Asked afresh for each power, as the one before may have moved somebody.
+        for _, callback, always in listeners:
+            power = callback.__self__
+            if always or not self.powers_are_off(power.owner):
+                callback(self, event)
+            else:
+                power.forget()
         return event
     
     def active_holders(self, power_type):
-        """Racers with a power who are still in the race."""
-        return [r for r in self.holders(power_type) if not r.finished and not r.eliminated]
+        """Racers with a power that works right now: they're in the race, and not ahead of a Null."""
+        holders = self.holders(power_type)
+        if not holders:  # nearly always, and the engine asks on every roll
+            return ()
+        return [r for r in holders if not r.finished and not r.eliminated and not self.powers_are_off(r)]
 
     def roll_die(self, roller) -> int:
         """
@@ -472,7 +497,7 @@ class Game:
         """Roll, or reroll, for a main move. Fills in the event's value and dice."""
         racer = roll_event.racer
 
-        if racer in self.holders(MrDiceGuyPower):
+        if racer in self.active_holders(MrDiceGuyPower):
             racer.get_power(MrDiceGuyPower).roll_all(self, roll_event)
             return
 
@@ -869,6 +894,7 @@ class Game:
 
         self.event_bus = self.event_bus.copy()
         self.power_holders = {}
+        self.nulls = self.holders(NullPower)
         for power in gained:
             power.register(self.event_bus)
 
@@ -943,7 +969,7 @@ class Game:
 
     def trip_costs_a_move(self, racer):
         """Whether a trip holds this racer back. It makes Penguin go further."""
-        return not any(power.moves_while_tripped for power in racer.powers)
+        return self.powers_are_off(racer) or not any(power.moves_while_tripped for power in racer.powers)
 
     def stop_sliding(self, racer):
         """

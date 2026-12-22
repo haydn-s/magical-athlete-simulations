@@ -199,8 +199,6 @@ register("ScoocherWeakened", Powers.ScoocherPowerWeakened, variant_of="Scoocher"
 
 # --- Second Wind expansion (opt-in) ------------------------------------------
 #
-# Not simulated yet:
-#   Null - takes powers away from racers ahead.
 # Can't be simulated in a single race:
 #   Re-Runner - joins later races; Switcharoo - swaps players, not racers.
 
@@ -241,5 +239,6 @@ for _name, _power in [
     ("Doppelgangster", Powers.DoppelgangsterPower),
     ("Mush", Powers.MushPower),
     ("Understudy", Powers.UnderstudyPower),
+    ("Null", Powers.NullPower),
 ]:
     register(_name, _power, expansion=SECOND_WIND)

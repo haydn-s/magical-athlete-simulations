@@ -142,6 +142,12 @@ class StatsTest(unittest.TestCase):
             self.assertLessEqual(lo, r["win_rate"])
             self.assertLessEqual(r["win_rate"], hi)
 
+    def test_a_game_stays_quick_to_read(self):
+        # Python is slower to read objects with more than 30 fields: a 31st made every race take 10% longer.
+        game = setup_game(make_config(games=1), 0)
+        game.run_race()
+        self.assertLessEqual(len(vars(game)), 30)
+
     def test_errors_are_recorded_not_raised(self):
         boom = RacerEntry("Boom", 999, PowerRacer(BoomPower))
         pool, _, _ = roster.build_pool()
