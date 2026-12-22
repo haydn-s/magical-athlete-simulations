@@ -61,13 +61,24 @@ class BeforeRollEvent(Event):
     cancelled: bool = False
     forced_main_distance: int | None = None
     
+class DiceEvent(Event):
+    """Base for events about the dice of a main move roll."""
+
+    def times_rolled(self, number):
+        """How often a number was rolled. Only the value counts, unless every die does."""
+        if self.every_die_counts:
+            return self.dice.count(number)
+        return int(self.value == number)
+
 @dataclass
-class RollEvent(Event):
+class RollEvent(DiceEvent):
     racer: "Racer"
     value: int
     main_move_cancelled: bool = False
     cancelled: bool = False
     tripped: bool = False
+    dice: tuple = ()  # the dice behind the value, without any that were rerolled
+    every_die_counts: bool = False  # each die is a roll of its own (Mr. Dice Guy)
 
 @dataclass
 class BeforeMainEvent(Event):
@@ -75,6 +86,7 @@ class BeforeMainEvent(Event):
     distance: int
     tripped: bool = False
     cancelled: bool = False
+    dice: tuple = ()  # the dice rolled for this move
 
 @dataclass
 class AfterMainEvent(Event):
@@ -186,7 +198,9 @@ class DicemongerRerollEvent(Event):
     new_value: int
 
 @dataclass
-class FinalRollEvent(Event):
+class FinalRollEvent(DiceEvent):
     racer: "Racer"
     value: int
     main_move_cancelled: bool = False
+    dice: tuple = ()
+    every_die_counts: bool = False

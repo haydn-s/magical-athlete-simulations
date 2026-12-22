@@ -32,6 +32,10 @@ class Power:
         """
         return 0.0, None
 
+    def main_move_for(self, game, roll):
+        """About how far this racer's main move goes on a roll, for rivals who can spoil it."""
+        return roll
+
     def log_power(self, game, message):
         game.log.append(message)
 
@@ -89,6 +93,9 @@ class Power:
 
     
 class AlchemistPower(Power):
+    def main_move_for(self, game, roll):
+        return max(roll, 4) if roll != 3 else 3
+
     def register(self, bus):
         bus.on(BeforeMainEvent, self.before_main, priority=-10)
 
@@ -356,6 +363,9 @@ class CollectorPower(Power):
     def public_state(self):
         return len(self.rolls_seen) / 6, None
 
+    def main_move_for(self, game, roll):
+        return 0 if roll in self.rolls_seen else roll
+
     def register(self, bus):
         bus.on(BeforeRollEvent, self.before_roll)
         bus.on(RollEvent, self.after_roll)
@@ -520,9 +530,11 @@ class DaredevilPower(Power):
 
         while game.decide(
             self.owner, "roll again", NO_YES,
-            lambda: self.should_roll_again(game, previous_roll, current_total), current_total
+            lambda: not game.is_sabotaged(self.owner, event.dice)
+            and self.should_roll_again(game, previous_roll, current_total), current_total
         ):
-            new_roll = game.roll_die()
+            new_roll = game.roll_die(self.owner)
+            event.dice += (new_roll,)
             current_total += new_roll
             total_bonus += new_roll
 
@@ -560,6 +572,9 @@ class DaredevilPower(Power):
             return False
 
         spaces_left = game.track.length - projected_position
+
+        if game.highest_roll(self.owner) == 1:
+            return spaces_left == 1  # another 1 always trips, so only to finish
 
         if game.exact_finish_required_for(self.owner):
             return 1 <= spaces_left <= 6 and previous_roll < spaces_left
@@ -703,8 +718,8 @@ class DuelistPower(Power):
         return game.rng.choice(opponents)
 
     def duel(self, game, source_event, opponent):
-        duelist_roll = game.roll_die()
-        opponent_roll = game.roll_die()
+        duelist_roll = game.roll_die(self.owner)
+        opponent_roll = game.roll_die(opponent)
 
         game.log.append(
             f"DUEL!! between {self.owner.name} and {opponent.name}: "
@@ -725,6 +740,9 @@ class DuelistPower(Power):
         game.move_racer(winner, 2, source="power")
 
 class EvenStevenPower(Power):
+    def main_move_for(self, game, roll):
+        return roll + 4 if roll % 2 == 0 else 0
+
     def register(self, bus):
         bus.on(BeforeMainEvent, self.before_main, priority=-10)
         bus.on(RollEvent, self.after_roll)
@@ -853,6 +871,9 @@ class GamblerPower(Power):
 
         # Only save other racers' rolls.
         if event.racer is self.owner:
+            return
+
+        if not event.value:
             return
 
         if not game.decide(self.owner, "save roll", NO_YES, lambda: self.should_save_roll(event.value), event.value):
@@ -1011,7 +1032,7 @@ class GeniusPower(Power):
         if event.racer is not self.owner:
             return
 
-        self.prediction = game.rng.randint(1, 6)
+        self.prediction = game.rng.randint(1, game.highest_roll(self.owner))
 
         game.log.append(
             f"{self.owner.name} predicts they will roll {self.prediction}."
@@ -1236,18 +1257,16 @@ class InchwormPower(Power):
         if event.racer is self.owner:
             return
 
-        if event.value != 1:
-            return
+        for _ in range(event.times_rolled(1)):
+            event.main_move_cancelled = True
 
-        event.main_move_cancelled = True
+            self.activate_power(
+                game,
+                event,
+                f"{self.owner.name} uses Inchworm Power. {event.racer.name}'s main move is skipped."
+            )
 
-        self.activate_power(
-            game,
-            event,
-            f"{self.owner.name} uses Inchworm Power. {event.racer.name}'s main move is skipped."
-        )
-
-        game.move_racer(self.owner, 1, source="power")
+            game.move_racer(self.owner, 1, source="power")
 
 class LackeyPower(Power):
     def register(self, bus):
@@ -1259,15 +1278,13 @@ class LackeyPower(Power):
         if event.racer is self.owner:
             return
 
-        if event.value != 6:
-            return
-
-        self.activate_power(
-            game,
-            event,
-            f"{self.owner.name} uses Lackey Power because {event.racer.name} rolled a 6."
-        )
-        game.move_racer(self.owner, 2, source="power")
+        for _ in range(event.times_rolled(6)):
+            self.activate_power(
+                game,
+                event,
+                f"{self.owner.name} uses Lackey Power because {event.racer.name} rolled a 6."
+            )
+            game.move_racer(self.owner, 2, source="power")
 
 class LeaptoadPower(Power):
     def register(self, bus):
@@ -1551,7 +1568,8 @@ class MagicianPower(Power):
             lambda: self.should_reroll(game, current_roll, rerolls_used), current_roll
         ):
             rerolls_used += 1
-            current_roll = game.roll_die()
+            current_roll = game.roll_die(self.owner)
+            event.dice = (current_roll,)
 
             game.log.append(
                 f"{self.owner.name} uses Magician Power to reroll and gets {current_roll}."
@@ -1628,6 +1646,9 @@ class MOUTHPower(Power):
         )
 
 class OddballPower(Power):
+    def main_move_for(self, game, roll):
+        return roll + 2 if roll % 2 == 1 else roll
+
     def register(self, bus):
         bus.on(RollEvent, self.after_roll)
 
@@ -1671,6 +1692,9 @@ class OddballPower(Power):
         return modified_roll <= 4
 
 class OddToddPower(Power):
+    def main_move_for(self, game, roll):
+        return 2 * roll + 1 if roll % 2 == 1 else 0
+
     def register(self, bus):
         bus.on(BeforeMainEvent, self.before_main, priority=-10)
         bus.on(RollEvent, self.after_roll)
@@ -1845,7 +1869,11 @@ class RocketScientistPower(Power):
         if event.racer is not self.owner:
             return
 
-        if not game.decide(self.owner, "double", NO_YES, lambda: self.should_use_power(game, event.value), event.value):
+        if not game.decide(
+            self.owner, "double", NO_YES,
+            lambda: not game.is_sabotaged(self.owner, event.dice) and self.should_use_power(game, event.value),
+            event.value
+        ):
             self.using_power_this_turn = False
             return
 
@@ -2075,6 +2103,9 @@ class ScoocherPowerWeakened(Power):
 class SisyphusPower(Power):
     STARTING_POINTS = 4
 
+    def main_move_for(self, game, roll):
+        return -self.owner.position if roll == 6 else roll
+
     def register(self, bus):
         bus.on(BeforeRaceEvent, self.before_race)
         bus.on(RollEvent, self.after_roll)
@@ -2190,7 +2221,7 @@ class SkipperPower(Power):
     def after_roll(self, game, event):
         if self.inactive():
             return
-        if event.value != 1:
+        if not event.times_rolled(1):
             return
 
         self.activate_power(
@@ -2379,6 +2410,9 @@ class TrackerPower(Power):
             return
 
         if event.racer is self.owner:
+            return
+
+        if not event.value:
             return
 
         self.previous_roll = event.value
@@ -2889,6 +2923,9 @@ class BlunderdogPower(Power):
         super().__init__(owner)
         self.going_backward = False
 
+    def main_move_for(self, game, roll):
+        return 3 * roll if self.owner in game.get_last_place_racers() else -roll
+
     def register(self, bus):
         # Tripling applies to the roll, before other racers' modifiers. Turning
         # around applies to the whole main move, after them.
@@ -2979,6 +3016,55 @@ class CheatahPower(Power):
             return game.rng.choice(winners)
         value = (len(self.BLUFFS) - 1) / sum(1 / n for n in self.BLUFFS)
         return game.rng.choices(self.BLUFFS, weights=[1 - value / n for n in self.BLUFFS])[0]
+
+
+class CriticPower(Power):
+    TRIP_COST = 3  # about what losing a turn is worth, in spaces
+
+    def register(self, bus):
+        # First of all, so nobody has reacted to a roll that then doesn't stand.
+        bus.on(RollEvent, self.after_roll, priority=-100)
+
+    def after_roll(self, game, event):
+        if self.inactive() or event.racer is self.owner or event.racer.position <= self.owner.position:
+            return
+        if not game.decide(self.owner, "make reroll", NO_YES, lambda: self.should_criticize(game, event), event.value):
+            return
+
+        old_value = event.value
+        self.activate_power(
+            game,
+            event,
+            f"{self.owner.name} uses Critic Power to make {event.racer.name} reroll the {old_value}."
+        )
+        game.roll_main_move(event)
+        game.log.append(f"{event.racer.name} gets {event.value} instead.")
+
+    def should_criticize(self, game, event):
+        """Whether the roll is better for its racer than a new one would be on average."""
+        racer = event.racer
+        faces = range(1, game.highest_roll(racer) + 1)
+        average = sum(self.worth(game, racer, face, (face,)) for face in faces) / len(faces)
+        worth = self.worth(game, racer, event.value, event.dice)
+        if worth <= average:
+            return False
+        return worth >= game.track.length or not game.would_power_activation_finish_scoocher()
+
+    def worth(self, game, racer, roll, dice):
+        """What a roll gains its racer in spaces, with a finish worth the whole track."""
+        distance = racer.powers[0].main_move_for(game, roll) if racer.powers else roll
+        if game.is_sabotaged(racer, dice):
+            distance = -distance
+
+        spaces_left = game.track.length - racer.position
+        if distance >= spaces_left:
+            exact = game.exact_finish_required_for(racer)
+            return 0 if exact and distance > spaces_left else game.track.length
+        if distance <= 0:
+            return distance
+
+        info = game.inspect_space(racer.position + distance, ignore_racer=racer)
+        return distance + info.arrow_move - self.TRIP_COST * (info.has_trip or info.has_bomb)
 
 
 class DivaPower(Power):
@@ -3147,6 +3233,9 @@ class HotelPower(Power):
 class IcarusPower(Power):
     BONUS = 3
 
+    def main_move_for(self, game, roll):
+        return -game.track.length if roll == 6 else roll + self.BONUS  # a 6 is the end of it
+
     def register(self, bus):
         bus.on(FinalRollEvent, self.after_final_roll)
         bus.on(BeforeMainEvent, self.before_main)
@@ -3251,11 +3340,31 @@ class KrakenPower(Power):
         )
 
 
+class LeSaboteurPower(Power):
+    def register(self, bus):
+        # With Blunderdog's turn, after every change to the distance. Two turns make a forward move.
+        bus.on(BeforeMainEvent, self.turn_around, priority=90)
+
+    def turn_around(self, game, event):
+        if self.inactive() or event.racer is self.owner or 3 not in event.dice or not event.distance:
+            return
+
+        event.distance = -event.distance
+        self.activate_power(
+            game,
+            event,
+            f"{event.racer.name} rolled a 3, so {self.owner.name} turns their main move around."
+        )
+
+
 class MagicalAthletePower(PassingPower):
     def __init__(self, owner):
         super().__init__(owner)
         self.roll = None
         self.main_move = None
+
+    def main_move_for(self, game, roll):
+        return {1: 7, 2: 0, 3: 0, 4: 7, 5: 0, 6: 6}[roll] if roll else 0  # a 4 is a move and another turn
 
     def register(self, bus):
         super().register(bus)
@@ -3390,6 +3499,39 @@ class MolePower(Power):
         return not lands_badly(game, self.owner, self.TUNNEL_DISTANCE)
 
 
+class MrDiceGuyPower(Power):
+    DICE = 6
+
+    def roll_all(self, game, event):
+        """Make a main move roll: throw every die, then pick a number that came up twice or more."""
+        event.dice = tuple(game.roll_die(self.owner) for _ in range(self.DICE))
+        event.every_die_counts = True
+        pairs = sorted(number for number, count in Counter(event.dice).items() if count > 1)
+        thrown = ", ".join(map(str, sorted(event.dice)))
+
+        event.value = 0
+        outcome = "gets no number twice"
+        if pairs:
+            event.value = game.decide(self.owner, "pick die", pairs, lambda: self.pick(game, pairs, event.dice))
+            outcome = f"picks {event.value}"
+        self.activate_power(game, event, f"{self.owner.name} uses Mr. Dice Guy Power, throws {thrown} and {outcome}.")
+
+    def pick(self, game, pairs, dice):
+        if game.is_sabotaged(self.owner, dice):
+            return pairs[0]  # going backward, whichever it is
+
+        spaces_left = game.track.length - self.owner.position
+        if spaces_left in pairs:
+            return spaces_left
+        if game.exact_finish_required_for(self.owner):
+            pairs = [number for number in pairs if number < spaces_left] or pairs
+        elif pairs[-1] > spaces_left:
+            return pairs[-1]
+
+        safe = [number for number in pairs if not lands_badly(game, self.owner, number)]
+        return (safe or pairs)[-1]
+
+
 class NemesisPower(Power):
     def __init__(self, owner):
         super().__init__(owner)
@@ -3403,8 +3545,8 @@ class NemesisPower(Power):
         if self.inactive() or event.racer is self.owner:
             return
 
-        roll = game.roll_die()
-        self.matched = roll if roll == event.value else 0
+        roll = game.roll_die(self.owner)
+        self.matched = roll if event.times_rolled(roll) else 0
         self.log_power(game, f"{self.owner.name} rolls against {event.racer.name} and gets {roll}.")
 
     # The other racer moves first, then Nemesis.
@@ -3452,6 +3594,19 @@ class OvertakerPower(Power):
         )
 
 
+class PartyPooperPower(Power):
+    STEPS = 1
+
+    def complain(self, game, roller):
+        """A 6 came up. Game.roll_die rolls it again after this."""
+        self.activate_power(
+            game,
+            RollEvent(racer=roller, value=6),
+            f"{self.owner.name} uses Party Pooper Power: {roller.name}'s 6 must be rerolled."
+        )
+        game.move_racer(self.owner, self.STEPS, source="power")
+
+
 class ShowOffPower(Power):
     def register(self, bus):
         # Late, so racers that watch for a number see the first die, not the total.
@@ -3467,9 +3622,12 @@ class ShowOffPower(Power):
 
         highest = total = event.value
         while game.decide(
-            self.owner, "roll again", NO_YES, lambda: self.should_roll_again(game, highest, total), total
+            self.owner, "roll again", NO_YES,
+            # Losing the move beats a sabotaged one, and rolling on is sure to lose it in the end.
+            lambda: game.is_sabotaged(self.owner, event.dice) or self.should_roll_again(game, highest, total), total
         ):
-            roll = game.roll_die()
+            roll = game.roll_die(self.owner)
+            event.dice += (roll,)
             total += roll
             game.log.append(f"{self.owner.name} shows off and rolls {roll}.")
 
@@ -3506,7 +3664,8 @@ class ShowOffPower(Power):
         def worth(distance):
             return 0 if exact and distance > spaces_left else distance
 
-        average = sum(worth(total + roll) for roll in range(highest + 1, 7)) / 6
+        faces = game.highest_roll(self.owner)
+        average = sum(worth(total + roll) for roll in range(highest + 1, faces + 1)) / faces
         return average > worth(total)
 
 
@@ -3657,6 +3816,21 @@ class StreakerPower(PassingPower):
         )
 
 
+class StunnerPower(Power):
+    RANGE = 1
+
+    def stuns(self, roller):
+        """Whether this racer can only roll 1s. Game.roll_die asks."""
+        return roller is not self.owner and abs(roller.position - self.owner.position) <= self.RANGE
+
+    def stop_traffic(self, game, roller):
+        self.activate_power(
+            game,
+            RollEvent(racer=roller, value=1),
+            f"{self.owner.name} uses Stunner Power, so {roller.name} can only roll a 1."
+        )
+
+
 class TailPower(Power):
     def register(self, bus):
         bus.on(StartTurnEvent, self.start_turn)
@@ -3695,7 +3869,7 @@ class TheHosePower(Power):
         if self.inactive() or event.racer is not self.owner or game.race_over():
             return
 
-        reach = game.roll_die()
+        reach = game.roll_die(self.owner)
         soaked = [
             racer for racer in game.get_active_racers()
             if 0 < racer.position - self.owner.position <= reach and not racer.is_tripped

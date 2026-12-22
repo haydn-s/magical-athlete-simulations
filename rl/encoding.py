@@ -27,7 +27,8 @@ RANDOM = -2     # any legal action
 KINDS = (
     "dicemonger", "skip roll", "reroll", "roll again", "double", "save roll", "cheer", "duel", "swap",
     "hypnotize", "join pair", "move bomb", "snap", "ride", "direct traffic", "wrangle", "set die",
-    "guess die", "diva swap", "trip leader", "grab", "drop in", "soulmate",
+    "guess die", "diva swap", "trip leader", "grab", "drop in", "soulmate", "pick die",
+    "make reroll",
 )
 KIND_INDEX = {kind: i for i, kind in enumerate(KINDS)}
 

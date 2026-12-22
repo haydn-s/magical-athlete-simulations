@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from Basics import Game, Track, TrackSpace
-from Events import BeforeRaceEvent
+from Events import BeforeRaceEvent, RollEvent
 from Powers import CheatahPower
 from sim import batch, roster, tracks
 from sim.roster import SECOND_WIND
@@ -320,30 +320,317 @@ class RacerRulesTest(unittest.TestCase):
         self.assertEqual([r.is_tripped for r in racers], [False, False, True, True, False])
 
 
+def choose(game, picks):
+    """Answer these kinds of choice in place of the built-in play, e.g. {"pick die": 2}."""
+    game.decider = lambda game, racer, kind, options, default, value: picks[kind] if kind in picks else default()
+
+
+class DiceRacersTest(unittest.TestCase):
+    """Racers that change how dice work, and how the rest get on with them."""
+
+    def test_stunner_makes_racers_within_1_space_roll_1s(self):
+        for spot, end in ((4, 5), (5, 6), (6, 7), (3, 8), (7, 12)):
+            with self.subTest(spot=spot):
+                game, racers = race(["Powerless", "Stunner"], [spot, 5], [5])
+                game.take_turn()
+                self.assertEqual(racers[0].position, end)
+
+    def test_stunner_is_immune_and_stops_when_out_of_the_race(self):
+        game, racers = race(["Stunner", "Powerless"], [5, 5], [4])
+        game.take_turn()
+        self.assertEqual(racers[0].position, 9)
+        game, racers = race(["Powerless", "Stunner"], [5, 5], [4])
+        racers[1].eliminated = True
+        game.take_turn()
+        self.assertEqual(racers[0].position, 9)
+
+    def test_stunner_affects_every_kind_of_roll(self):
+        game, racers = race(["TheHose", "Stunner", "Powerless"], [0, 6, 7], [5])  # stops next to Stunner
+        game.take_turn()  # so the hose reaches 1
+        self.assertEqual([r.is_tripped for r in racers], [False, True, False])
+
+        # The duel is 1 against 1, a tie the Duelist wins. That moves it out of reach, so its main roll is normal.
+        game, racers = race(["Duelist", "Powerless", "Stunner"], [5, 5, 4], [5])
+        game.take_turn()
+        self.assertEqual(positions(racers), [12, 5, 4])
+
+    def test_party_pooper_rerolls_sixes_and_moves(self):
+        game, racers = race(["Powerless", "PartyPooper", "Lackey"], [0, 10, 20], [6, 6, 2])
+        game.take_turn()
+        self.assertEqual(positions(racers), [2, 12, 20])  # Lackey never sees a 6
+
+    def test_party_pooper_rerolls_its_own_sixes_and_ones_outside_main_moves(self):
+        game, racers = race(["PartyPooper", "Powerless"], [0, 0], [6, 3])
+        game.take_turn()
+        self.assertEqual(racers[0].position, 4)
+        game, racers = race(["TheHose", "PartyPooper", "Powerless"], [0, 20, 5], [1, 6, 4])
+        game.take_turn()
+        self.assertEqual((racers[1].position, racers[2].is_tripped), (21, True))
+
+    def test_party_pooper_stops_when_out_of_the_race(self):
+        game, racers = race(["Powerless", "PartyPooper"], [0, 10], [6])
+        racers[1].eliminated = True
+        game.take_turn()
+        self.assertEqual(positions(racers), [6, 10])
+
+    def test_le_saboteur_turns_threes_around(self):
+        for roll, end in ((3, 7), (2, 12), (4, 14)):
+            with self.subTest(roll=roll):
+                game, racers = race(["Powerless", "LeSaboteur"], [10, 0], [roll])
+                game.take_turn()
+                self.assertEqual(racers[0].position, end)
+        game, racers = race(["LeSaboteur", "Powerless"], [10, 0], [3])  # not its own
+        game.take_turn()
+        self.assertEqual(racers[0].position, 13)
+
+    def test_le_saboteur_reverses_the_modified_distance(self):
+        game, racers = race(["Powerless", "LeSaboteur", "Gunk"], [10, 0, 0], [3])
+        game.take_turn()
+        self.assertEqual(racers[0].position, 8)
+
+    def test_two_reversals_make_a_forward_move(self):
+        game, racers = race(["Blunderdog", "LeSaboteur"], [10, 0], [3])
+        game.take_turn()
+        self.assertEqual(racers[0].position, 13)
+
+    def test_le_saboteur_only_looks_at_dice_that_stand(self):
+        game, racers = race(["Magician", "LeSaboteur"], [10, 0], [3, 5])  # rerolled away
+        game.take_turn()
+        self.assertEqual(racers[0].position, 15)
+        game, racers = race(["Powerless", "LeSaboteur", "Dicemonger"], [10, 0, 0], [3, 5])
+        game.take_turn()
+        self.assertEqual(racers[0].position, 15)
+        game, racers = race(["Oddball", "LeSaboteur"], [10, 0], [1])  # moves 3, but didn't roll it
+        game.take_turn()
+        self.assertEqual(racers[0].position, 13)
+
+    def test_le_saboteur_sees_a_three_anywhere_in_a_show_off_roll(self):
+        game, racers = race(["ShowOff", "LeSaboteur"], [15, 0], [1, 3, 4])
+        rolls_left = iter([True, True, False])
+        game.decider = lambda *args: next(rolls_left)
+        game.take_turn()
+        self.assertEqual(racers[0].position, 7)
+        game, racers = race(["ShowOff", "LeSaboteur"], [15, 0], [3, 5, 6, 2])  # left alone, it rolls until it misses
+        game.take_turn()
+        self.assertEqual(racers[0].position, 15)
+
+    def test_le_saboteur_leaves_a_special_three_alone(self):
+        game, racers = race(["MagicalAthlete", "LeSaboteur"], [10, 20], [3])
+        game.take_turn()
+        self.assertEqual((racers[0].position, racers[1].is_tripped), (20, True))
+
+    def test_mr_dice_guy_picks_a_number_rolled_twice(self):
+        game, racers = race(["MrDiceGuy", "Powerless"], rolls=[2, 5, 6, 2, 5, 1])
+        game.take_turn()
+        self.assertEqual(racers[0].position, 5)
+        game, racers = race(["MrDiceGuy", "Powerless"], rolls=[2, 5, 6, 2, 5, 1])
+        choose(game, {"pick die": 2})
+        game.take_turn()
+        self.assertEqual(racers[0].position, 2)
+
+    def test_mr_dice_guy_does_not_move_without_a_pair(self):
+        game, racers = race(["MrDiceGuy", "Coach"], rolls=[1, 2, 3, 4, 5, 6])  # not even by a bonus
+        game.take_turn()
+        self.assertEqual(racers[0].position, 0)
+
+    def test_mr_dice_guy_avoids_a_bad_landing_and_takes_the_win(self):
+        track = Track(name="Trap", length=30, spaces={15: TrackSpace(trip=True)})
+        game, racers = race(["MrDiceGuy", "Powerless"], [10, 0], [2, 5, 6, 2, 5, 1], track)
+        game.take_turn()
+        self.assertEqual(racers[0].position, 12)
+        game, racers = race(["MrDiceGuy", "Stickler"], [28, 0], [2, 5, 6, 2, 5, 1])  # needs exactly 2
+        game.take_turn()
+        self.assertTrue(racers[0].finished)
+
+    def test_all_six_dice_count_as_rolled(self):
+        dice = [4, 4, 1, 1, 6, 2]
+        game, racers = race(["MrDiceGuy", "Lackey", "Powerless"], [0, 10, 20], dice)
+        game.take_turn()
+        self.assertEqual(positions(racers), [4, 12, 20])
+        game, racers = race(["MrDiceGuy", "Inchworm"], [0, 10], dice)  # once for each 1
+        game.take_turn()
+        self.assertEqual(positions(racers), [0, 12])
+        game, racers = race(["MrDiceGuy", "Powerless", "Skipper"], [0, 10, 10], dice)
+        game.take_turn()
+        self.assertIs(game.current_racer(), racers[2])
+        game, racers = race(["MrDiceGuy", "Nemesis"], [0, 10], dice + [2])  # matches a die that wasn't picked
+        game.take_turn()
+        self.assertEqual(positions(racers), [4, 12])
+        game, racers = race(["MrDiceGuy", "LeSaboteur"], [10, 0], [5, 5, 3, 2, 2, 1])  # backward, so picks the 2
+        game.take_turn()
+        self.assertEqual(racers[0].position, 8)
+
+    def test_mr_dice_guy_rerolls_all_six(self):
+        game, racers = race(["MrDiceGuy", "Dicemonger"], [0, 10], [1, 2, 3, 4, 5, 6] + [5, 5, 1, 2, 3, 4])
+        game.take_turn()
+        self.assertEqual(positions(racers), [5, 11])
+
+    def test_mr_dice_guy_with_stunner_and_party_pooper(self):
+        game, racers = race(["MrDiceGuy", "Stunner"], [5, 5])
+        game.take_turn()
+        self.assertEqual(racers[0].position, 6)
+        game, racers = race(["MrDiceGuy", "PartyPooper"], [0, 10], [6, 1, 6, 6, 2, 3, 4, 5, 5])  # three sixes go
+        game.take_turn()
+        self.assertEqual(positions(racers), [5, 13])
+
+    def test_a_roll_without_a_pair_gives_nothing_to_copy(self):
+        game, racers = race(["MrDiceGuy", "Tracker", "Gambler"], [0, 10, 10], [1, 2, 3, 4, 5, 6])
+        game.take_turn()
+        self.assertIsNone(racers[1].powers[0].previous_roll)
+        self.assertEqual(racers[2].powers[0].saved_values, [])
+
+    def test_critic_makes_racers_ahead_reroll_good_rolls(self):
+        for spot, rolls, end in (
+            (10, [5, 2], 12),  # a good roll
+            (10, [2], 12),     # a poor one stands
+            (5, [5], 10),      # level with Critic, so not ahead
+            (4, [5], 9),       # behind
+        ):
+            with self.subTest(spot=spot, rolls=rolls):
+                game, racers = race(["Powerless", "Critic"], [spot, 5], rolls)
+                game.take_turn()
+                self.assertEqual(racers[0].position, end)
+
+    def test_critic_rerolls_once_a_turn_and_only_while_racing(self):
+        game, racers = race(["Powerless", "Critic"], [10, 5], [5, 6])  # the second roll stands, however good
+        game.take_turn()
+        self.assertEqual(racers[0].position, 16)
+        game, racers = race(["Powerless", "Critic"], [10, 5], [5])
+        racers[1].eliminated = True
+        game.take_turn()
+        self.assertEqual(racers[0].position, 15)
+
+    def test_the_critics_player_decides(self):
+        asked = []
+        game, racers = race(["Powerless", "Critic"], [10, 5], [2, 6])
+        game.decider = lambda game, racer, kind, *rest: asked.append((racer.name, kind)) or True
+        game.take_turn()
+        self.assertEqual((asked, racers[0].position), ([("Critic", "make reroll")], 16))
+
+    def test_nobody_reacts_to_a_roll_critic_takes_back(self):
+        game, racers = race(["Powerless", "Critic", "Lackey"], [10, 5, 20], [6, 2])
+        game.take_turn()
+        self.assertEqual(positions(racers), [12, 5, 20])
+        game, racers = race(["Powerless", "Critic", "LeSaboteur"], [10, 5, 0], [5, 3])  # the new roll does count
+        game.take_turn()
+        self.assertEqual(racers[0].position, 7)
+
+    def test_critic_knows_what_a_roll_does_for_its_racer(self):
+        # Rolls that are bad for these racers stand, and ones that are good for them don't.
+        for name, bad, good in (
+            ("Icarus", 6, 5), ("Sisyphus", 6, 5), ("EvenSteven", 5, 4), ("OddTodd", 6, 5), ("Blunderdog", 6, 1),
+            ("Alchemist", 3, 5), ("MagicalAthlete", 5, 1),
+        ):
+            with self.subTest(name=name):
+                game, racers = race([name, "Critic"], [10, 5])
+                critic = racers[1].powers[0]
+                for roll, reroll in ((bad, False), (good, True)):
+                    event = RollEvent(racer=racers[0], value=roll, dice=(roll,))
+                    self.assertIs(critic.should_criticize(game, event), reroll)
+
+    def test_critic_weighs_the_landing_and_the_finish(self):
+        track = Track(name="Mixed", length=30, spaces={15: TrackSpace(trip=True), 12: TrackSpace(move=4)})
+        for spot, roll, reroll in ((10, 5, False), (10, 2, True), (28, 2, True), (29, 1, False)):
+            with self.subTest(spot=spot, roll=roll):  # onto a trip, onto an arrow, wins, wins whatever happens
+                game, racers = race(["Powerless", "Critic"], [spot, 5], track=track)
+                event = RollEvent(racer=racers[0], value=roll, dice=(roll,))
+                self.assertIs(racers[1].powers[0].should_criticize(game, event), reroll)
+
+    def test_critic_with_the_other_dice_racers(self):
+        game, racers = race(["MrDiceGuy", "Critic"], [10, 5], [6, 6, 1, 2, 3, 4] + [2, 2, 1, 3, 4, 5])  # all six again
+        game.take_turn()
+        self.assertEqual(racers[0].position, 12)
+        game, racers = race(["Powerless", "Critic", "Stunner"], [10, 5, 10])  # nothing to gain: it's always a 1
+        game.take_turn()
+        self.assertEqual(racers[0].position, 11)
+        game, racers = race(["Powerless", "Critic", "Dicemonger"], [10, 5, 0], [5, 2, 4])  # the roller can still answer
+        game.take_turn()
+        self.assertEqual(racers[0].position, 14)
+
+    def test_critic_leaves_moves_without_a_roll_alone(self):
+        game, racers = race(["Legs", "Critic"], [10, 5])
+        game.take_turn()
+        self.assertEqual(racers[0].position, 15)
+
+    def test_scoocher_moves_when_the_dice_powers_happen(self):
+        for name, spot, rolls, times in (
+            ("Stunner", 5, [], 1), ("PartyPooper", 9, [6, 6, 2], 2), ("LeSaboteur", 9, [3], 1),
+            ("Critic", 0, [5, 2], 1),
+        ):
+            with self.subTest(name=name):
+                game, racers = race(["Powerless", name, "Scoocher"], [5, spot, 20], rolls)
+                game.take_turn()
+                self.assertEqual(racers[2].position, 20 + times)
+        for rolls in ([4, 4, 1, 1, 6, 2], [1, 2, 3, 4, 5, 6]):  # with a pair and without
+            game, racers = race(["MrDiceGuy", "Scoocher"], [0, 20], rolls)
+            game.take_turn()
+            self.assertEqual(racers[1].position, 21)
+
+    def test_genius_only_guesses_what_it_can_roll(self):
+        for rival, highest in (("Stunner", 1), ("PartyPooper", 5), ("Powerless", 6)):
+            with self.subTest(rival=rival):
+                game, racers = race(["Genius", rival], [5, 5])
+                self.assertEqual(game.highest_roll(racers[0]), highest)
+        game, racers = race(["Genius", "Stunner"], [5, 5], [1])  # guesses 1, and that's what it is
+        game.take_turn()
+        self.assertIs(game.current_racer(), racers[0])
+
+    def test_built_in_play_does_not_waste_rolls_next_to_stunner(self):
+        for name in ("Daredevil", "ShowOff"):
+            with self.subTest(name=name):
+                game, racers = race([name, "Stunner"], [5, 5])
+                game.take_turn()
+                self.assertEqual((racers[0].position, racers[0].is_tripped), (6, False))
+        game, racers = race(["Powerless", "Stunner", "Dicemonger"], [5, 5, 20])
+        game.take_turn()
+        self.assertEqual(racers[2].position, 20)
+
+    def test_extra_turns_that_change_nothing_run_out(self):
+        # Every roll is a 1, which gives Skipper the next turn, and Gunk turns it into no move.
+        game, racers = race(["Skipper", "Stunner", "Gunk"], [5, 5, 5], [4])
+        for turns in range(1, 40):
+            game.take_turn()
+            if game.current_racer() is racers[1]:
+                break
+        self.assertEqual(turns, Game.MAX_REPEATED_EXTRA_TURNS + 1)
+        game.take_turn()
+        self.assertEqual(racers[1].position, 8)  # Stunner moves on, and the race with it
+
+
 class RosterTest(unittest.TestCase):
     def test_expansion_is_opt_in(self):
         default = {e.name for e in roster.default_pool()}
         second_wind = {e.name for e in roster.ROSTER.values() if e.expansion == SECOND_WIND}
-        self.assertEqual(len(second_wind), 23)
+        self.assertEqual(len(second_wind), 28)
         self.assertFalse(default & second_wind)
         self.assertEqual(len(default), 54)
 
     def test_expansion_name_selects_all_its_racers(self):
         everyone, _, _ = roster.build_pool(include=["second-wind"])
-        self.assertEqual(len(everyone), 77)
+        self.assertEqual(len(everyone), 82)
         only, _, _ = roster.build_pool(only=["Second Wind"], exclude=["Diva"])
-        self.assertEqual(len(only), 22)
+        self.assertEqual(len(only), 27)
 
 
 class SoakTest(unittest.TestCase):
+    # By the cards, a crowd next to Stunner can be stuck for good: every roll is a 1, and
+    # Gunk, The Hose or an arrow undoes it. That's about 1 race in 6,000, so 2 in 1,500
+    # would be a surprise. Any other stall is a bug.
+    MAX_DEADLOCKS = 2
+
     def test_mixed_races_never_crash_or_stall(self):
         for track in ("whirly", "wild"):
             with self.subTest(track=track):
                 config, _ = batch.build_config(games=1500, seed=11, track=track, include=["second-wind"])
+                deadlocks = 0
                 for _, _, records in run_batch(config, workers=2, keep_records=True):
                     for record in records:
                         self.assertIsNone(record["error"])
-                        self.assertFalse(record["stalled"])
+                        if record["stalled"]:
+                            stuck = [r["name"] for r in record["racers"] if not (r["finished"] or r["eliminated"])]
+                            self.assertIn("Stunner", stuck, record)
+                            deadlocks += 1
+                self.assertLessEqual(deadlocks, self.MAX_DEADLOCKS)
 
 
 if __name__ == "__main__":

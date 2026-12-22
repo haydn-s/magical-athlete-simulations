@@ -150,6 +150,7 @@ class NoLog(list):
 @dataclass
 class Game:
     MAX_TURNS = 1000  # a race still going by then is stuck
+    MAX_REPEATED_EXTRA_TURNS = 10  # extra turns for one racer with everyone exactly where they were
 
     racers: list[Racer]
     track: Track
@@ -183,6 +184,7 @@ class Game:
         self.seen_track_states = set()
         self.romantic_seen_states = set()
         self.next_racer_override = None
+        self.extra_turns = {}  # (racer, state of the race) -> extra turns taken there
         self.finish_order = []
         self.duels_this_chain = 0
         self.max_duels_per_chain = 20
@@ -304,37 +306,38 @@ class Game:
 
         return False
 
-    def offer_dicemonger_reroll(self, racer, roll):
+    def offer_dicemonger_reroll(self, roll_event):
         dicemonger = self.get_active_dicemonger()
 
         if dicemonger is None:
-            return roll
+            return
 
+        racer, roll = roll_event.racer, roll_event.value
         power = racer.powers[0] if racer.powers else None
 
         def should_reroll():
+            if self.highest_roll(racer) == 1:
+                return False  # it can only come up 1 again
             if power is None:
                 return roll <= 3
             return power.should_use_dicemonger_reroll(self, roll)
 
         if not self.decide(racer, "dicemonger", NO_YES, should_reroll, roll):
-            return roll
+            return
 
-        new_roll = self.roll_die()
+        self.roll_main_move(roll_event)
 
         self.log.append(
-            f"{racer.name} uses Dicemonger's reroll and gets {new_roll}."
+            f"{racer.name} uses Dicemonger's reroll and gets {roll_event.value}."
         )
 
         self.emit(
             DicemongerRerollEvent(
                 racer=racer,
                 old_value=roll,
-                new_value=new_roll
+                new_value=roll_event.value
             )
         )
-
-        return new_roll
 
     def exact_finish_required_for(self, racer):
         if racer.finished or racer.eliminated:
@@ -435,17 +438,76 @@ class Game:
             callback(self, event)
         return event
     
-    def roll_die(self) -> int:
-        return self.rng.randint(1, 6)
+    def active_holders(self, power_type):
+        """Racers with a power who are still in the race."""
+        return [r for r in self.holders(power_type) if not r.finished and not r.eliminated]
+
+    def roll_die(self, roller) -> int:
+        """
+        Every die rolled in a race comes through here. `roller` is the racer rolling
+        it, because some powers change what others roll.
+        """
+        for stunner in self.active_holders(StunnerPower):
+            power = stunner.get_power(StunnerPower)
+            if power.stuns(roller):
+                power.stop_traffic(self, roller)
+                return 1
+
+        value = self.rng.randint(1, 6)
+
+        if value == 6:
+            poopers = self.active_holders(PartyPooperPower)
+            if poopers:
+                for pooper in poopers:
+                    pooper.get_power(PartyPooperPower).complain(self, roller)
+                return self.roll_die(roller)
+
+        return value
+
+    def is_stunned(self, roller):
+        return any(
+            stunner.get_power(StunnerPower).stuns(roller)
+            for stunner in self.active_holders(StunnerPower)
+        )
+
+    def highest_roll(self, roller):
+        """The most this racer's die can come up with right now."""
+        if self.is_stunned(roller):
+            return 1
+        return 5 if self.active_holders(PartyPooperPower) else 6
+
+    def roll_main_move(self, roll_event):
+        """Roll, or reroll, for a main move. Fills in the event's value and dice."""
+        racer = roll_event.racer
+
+        if racer in self.holders(MrDiceGuyPower):
+            racer.get_power(MrDiceGuyPower).roll_all(self, roll_event)
+            return
+
+        roll_event.value = self.roll_die(racer)
+        roll_event.dice = (roll_event.value,)
+
+    def is_sabotaged(self, racer, dice):
+        """Whether these dice would send the racer's main move backward."""
+        return 3 in dice and any(r is not racer for r in self.active_holders(LeSaboteurPower))
 
     def current_racer(self) -> Racer:
         return self.racers[self.turn_index]
 
     def advance_turn_order(self):
         if self.next_racer_override is not None:
-            self.turn_index = self.racers.index(self.next_racer_override)
-            self.next_racer_override = None
-            return
+            racer, self.next_racer_override = self.next_racer_override, None
+
+            # Some racers can hand themselves turns forever without the race moving on
+            # (Skipper next to Stunner, with Gunk), so the same one only comes so often.
+            key = (racer.identifier, self.get_loop_state())
+            taken = self.extra_turns.get(key, 0)
+            if taken < self.MAX_REPEATED_EXTRA_TURNS:
+                self.extra_turns[key] = taken + 1
+                self.turn_index = self.racers.index(racer)
+                return
+
+            self.log.append(f"{racer.name}'s extra turns aren't getting anywhere, so play passes on.")
 
         self.turn_index = (self.turn_index + 1) % len(self.racers)
 
@@ -515,22 +577,25 @@ class Game:
 
 
 # THE ROLL
-        roll = self.roll_die()
-        roll_event = RollEvent(racer=racer, value=roll)
+        roll_event = RollEvent(racer=racer, value=0)
+        self.roll_main_move(roll_event)
 
-        if self.keep_log:
-            self.log.append(f"{racer.name} rolls {roll}.")
+        if self.keep_log and not roll_event.every_die_counts:
+            self.log.append(f"{racer.name} rolls {roll_event.value}.")
         self.emit(roll_event)
 
         # Dicemonger reroll chance here
-        roll_event.value = self.offer_dicemonger_reroll(racer, roll_event.value)
+        self.offer_dicemonger_reroll(roll_event)
         final_roll_event = FinalRollEvent(
             racer=racer,
-            value=roll_event.value
+            value=roll_event.value,
+            dice=roll_event.dice,
+            every_die_counts=roll_event.every_die_counts,
         )
         self.emit(final_roll_event)
 
-        if roll_event.main_move_cancelled or final_roll_event.main_move_cancelled:
+        # A value of 0 means the dice gave nothing to move by, whatever bonuses there are.
+        if roll_event.main_move_cancelled or final_roll_event.main_move_cancelled or not roll_event.value:
             self.log.append(f"{racer.name}'s main move is skipped.")
             self.end_turn(
                 racer,
@@ -541,7 +606,8 @@ class Game:
 # BEFORE THE MOVE
         before_main_event = BeforeMainEvent(
             racer=racer,
-            distance=roll_event.value
+            distance=roll_event.value,
+            dice=roll_event.dice,
         )
         self.emit(before_main_event)
 
