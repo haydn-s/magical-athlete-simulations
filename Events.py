@@ -84,6 +84,12 @@ class AfterMainEvent(Event):
     distance: int
     tripped: bool = False
     cancelled: bool = False
+    walked_to: int | None = None  # where they stopped, if a whirl then moved them
+
+    def passed(self, position):
+        """Whether the racer ran past this space. A whirl isn't running past anyone."""
+        reached = self.end_position if self.walked_to is None else self.walked_to
+        return self.start_position < position < reached
 
 @dataclass
 class MoveEvent(Event):
@@ -102,6 +108,12 @@ class AfterMoveEvent(Event):
     move: MoveEvent
     tripped: bool = False
     cancelled: bool = False
+    walked_to: int | None = None  # where they stopped, if a whirl then moved them
+
+    def passed(self, position):
+        """Whether the racer ran past this space. A whirl isn't running past anyone."""
+        reached = self.end_position if self.walked_to is None else self.walked_to
+        return self.start_position < position < reached
 
 @dataclass
 class EnterSpaceEvent(Event):
@@ -142,6 +154,15 @@ class BeforeRaceEvent(Event):
     pass
 
 @dataclass
+class RaceEndEvent(Event):
+    pass
+
+@dataclass
+class RacerFinishedEvent(Event):
+    racer: "Racer"
+    place: int
+
+@dataclass
 class TripEvent(Event):
     racer: "Racer"
     source: str = ""
@@ -168,3 +189,4 @@ class DicemongerRerollEvent(Event):
 class FinalRollEvent(Event):
     racer: "Racer"
     value: int
+    main_move_cancelled: bool = False

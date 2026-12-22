@@ -37,9 +37,9 @@ def add_config_args(parser):
     parser.add_argument("--places", type=int, default=2, help="finishers before the race ends (default: 2)")
     parser.add_argument("--seed", type=int, help="master seed (default: random, recorded in the results)")
     parser.add_argument("--focus", action="append", metavar="NAME", help="seat this racer in every game (repeatable)")
-    parser.add_argument("--include", action="append", metavar="NAME", help="add an opt-in racer or variant to the pool")
+    parser.add_argument("--include", action="append", metavar="NAME", help="add an opt-in racer, variant or expansion (second-wind) to the pool")
     parser.add_argument("--exclude", action="append", metavar="NAME", help="remove a racer from the pool")
-    parser.add_argument("--only", action="append", metavar="NAME", help="use exactly these racers as the pool")
+    parser.add_argument("--only", action="append", metavar="NAME", help="use exactly these racers, or an expansion's, as the pool")
     parser.add_argument("--set", action="append", dest="assignments", metavar="RACER.SETTING=VALUE",
                         help="change a power setting for this run, e.g. Sisyphus.STARTING_POINTS=3 "
                              "(repeatable; `python -m sim sweep --list` shows them)")
@@ -393,7 +393,12 @@ def cmd_list(args):
     for entry in roster.default_pool():
         print(f"  {entry.identifier:3d}  {entry.name}")
 
-    opt_in = [e for e in roster.ROSTER.values() if not e.in_default_pool]
+    for name in dict.fromkeys(e.expansion for e in roster.ROSTER.values() if e.expansion):
+        print(f"\n{name} expansion (add them all with --include {name.lower().replace(' ', '-')}):")
+        for entry in roster.lookup_all([name]):
+            print(f"  {entry.identifier:3d}  {entry.name}")
+
+    opt_in = [e for e in roster.ROSTER.values() if not e.in_default_pool and not e.expansion]
     if opt_in:
         print("\nOpt-in (use --include or --focus):")
         for entry in opt_in:

@@ -1131,6 +1131,9 @@ a.button.primary {
 .board .space-back rect {
   fill: color-mix(in srgb, var(--div-neg) 18%, var(--surface-1));
 }
+.board .space-whirl rect {
+  fill: color-mix(in srgb, var(--series-7) 20%, var(--surface-1));
+}
 .board .space-number {
   fill: var(--text-muted);
   font-size: 11px;

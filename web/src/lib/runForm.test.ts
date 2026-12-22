@@ -4,6 +4,7 @@ import {
   defaultForm,
   effectivePool,
   equivalentCommand,
+  expansionsOf,
   formFromRun,
   shellQuote,
   toRequest,
@@ -35,6 +36,18 @@ const roster: RosterInfo = {
 function form(overrides: Partial<RunForm> = {}): RunForm {
   return { ...defaultForm(roster), ...overrides };
 }
+
+describe("expansionsOf", () => {
+  it("groups expansion racers and skips the rest", () => {
+    const racer = (name: string, expansion: string | null) => ({ name, identifier: 1, default: false, variant_of: null, expansion });
+    const [diva, tail, mole] = [racer("Diva", "Second Wind"), racer("Tail", "Second Wind"), racer("Mole", "Other")];
+    expect(expansionsOf([diva, racer("Comet", null), tail, mole])).toEqual([
+      ["Second Wind", [diva, tail]],
+      ["Other", [mole]],
+    ]);
+    expect(expansionsOf(roster.racers)).toEqual([]);
+  });
+});
 
 describe("defaultForm", () => {
   it("starts from the standard pool and server defaults", () => {

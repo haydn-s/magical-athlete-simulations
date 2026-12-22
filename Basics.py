@@ -24,6 +24,7 @@ class TrackSpace:
     trip: bool = False
     move: int = 0   # +3 arrow, -2 arrow, etc.
     points: int = 0
+    warp: int | None = None  # whirl: the space at its other end
 
 @dataclass
 class SpaceInfo:
@@ -43,8 +44,11 @@ class SpaceInfo:
 
     @property
     def arrow_move(self):
+        """How far stopping here carries a racer, by arrow or by whirl."""
         if self.track_space is None:
             return 0
+        if self.track_space.warp is not None:
+            return self.track_space.warp - self.position
         return self.track_space.move
 
     @property
@@ -63,6 +67,8 @@ class SpaceInfo:
             return True
         if self.track_space.trip:
             return True
+        if self.track_space.warp is not None:
+            return True
         return False
 
 @dataclass
@@ -71,7 +77,21 @@ class Track:
     length: int = 30
     spaces: dict[int, TrackSpace] = field(default_factory=dict)
 
+    # The standard board is a loop with corners on 12 and 15 of its 30 spaces.
+    # Other lengths put them at the same fractions of the track.
+    @property
+    def first_corner(self):
+        return round(self.length * 12 / 30)
+
+    @property
+    def second_corner(self):
+        return round(self.length * 15 / 30)
+
     def resolve_space(self, game, racer):
+        """
+        Apply the space a racer stopped on. Returns the space a whirl took them
+        from, or None if they didn't end up in one.
+        """
         effect = self.spaces.get(racer.position)
 
         if effect is None:
@@ -91,11 +111,13 @@ class Track:
             game.log.append(f"{racer.name} lands on a trip space.")
             game.trip_racer(racer, source="track")
 
+        whirl_from = None
+
         if effect.move != 0:
             game.log.append(
                 f"{racer.name} lands on an arrow and moves {effect.move}."
             )
-            game.move_racer(racer, effect.move, source="track")
+            whirl_from = game.move_racer(racer, effect.move, source="track")
 
         if effect.points:
             racer.points += effect.points
@@ -103,6 +125,16 @@ class Track:
             game.log.append(
                 f"{racer.name} gains {effect.points} point chip from space {racer.position}."
             )
+
+        # A warp, not a move: nobody is passed, and the far end doesn't send them back.
+        if effect.warp is not None:
+            whirl_from = racer.position
+            racer.position = effect.warp
+            game.log.append(
+                f"{racer.name} is whirled from {whirl_from} to {racer.position}."
+            )
+
+        return whirl_from
 
     def has_finished(self, position: int) -> bool:
         return position >= self.length
@@ -345,6 +377,7 @@ class Game:
             self.log.append(
                 f"{racer.name} finishes in place {len(self.finish_order)}!"
             )
+            self.emit(RacerFinishedEvent(racer=racer, place=len(self.finish_order)))
 
     def emit(self, event):
         self.event_bus.emit(self, event)
@@ -381,6 +414,10 @@ class Game:
         start_roll_event = StartTurnEvent(racer)
         self.emit(start_roll_event)
         self.log.append(f"Turn {self.turn_number}: {racer.name}'s turn.")
+
+        if start_roll_event.cancelled:
+            self.end_turn(racer, start_position=turn_start_position)
+            return
 
         if racer.is_tripped:
             self.log.append(f"{racer.name} recovers from tripping and skips their main move.")
@@ -433,14 +470,13 @@ class Game:
 
         # Dicemonger reroll chance here
         roll_event.value = self.offer_dicemonger_reroll(racer, roll_event.value)
-        self.emit(
-            FinalRollEvent(
-                racer=racer,
-                value=roll_event.value
-            )
+        final_roll_event = FinalRollEvent(
+            racer=racer,
+            value=roll_event.value
         )
+        self.emit(final_roll_event)
 
-        if roll_event.main_move_cancelled:
+        if roll_event.main_move_cancelled or final_roll_event.main_move_cancelled:
             self.log.append(f"{racer.name}'s main move is skipped.")
             self.end_turn(
                 racer,
@@ -472,6 +508,7 @@ class Game:
             return
 
     def move_racer(self, racer, steps, source="main"):
+        """Move a racer. Returns the space a whirl took them from, if they ended in one."""
         if steps == 0:
             return
 
@@ -566,11 +603,12 @@ class Game:
         if land_event.cancelled:
             return
 
-        self.track.resolve_space(self, racer)
+        whirl_from = self.track.resolve_space(self, racer)
 
         # Now powers react
 
         end_position = racer.position
+        walked_to = end_position if whirl_from is None else whirl_from
         actual_distance = end_position - start_position
 
         after_move_event = AfterMoveEvent(
@@ -578,6 +616,7 @@ class Game:
             start_position=start_position,
             end_position=end_position,
             move=move_event,
+            walked_to=walked_to,
         )
         self.emit(after_move_event)
 
@@ -590,11 +629,14 @@ class Game:
                 start_position=start_position,
                 end_position=end_position,
                 distance=actual_distance,
+                walked_to=walked_to,
             )
             self.emit(after_main_event)
 
             if after_main_event.tripped:
                 self.trip_racer(racer, source="AfterMainEvent")
+
+        return whirl_from
 
     def is_space_occupied(self, position: int, ignore_racer: Racer | None = None) -> bool:
         return any(
@@ -631,6 +673,7 @@ class Game:
         while not self.race_over() and self.turn_number < 1000:
             self.take_turn()
 
+        self.emit(RaceEndEvent())
         return self.get_results()
 
     def get_results(self):

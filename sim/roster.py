@@ -9,6 +9,10 @@ Adding a new design:
 Variants (alternate versions of an existing power) pass variant_of=<base name>.
 A variant always replaces its base: the two never appear in the same race, which
 keeps "base vs variant" runs with the same seed directly comparable.
+
+Expansion racers pass expansion=<name>. They're opt-in too, so runs without them
+still match earlier results. The expansion's name stands for all of its racers in
+--include, --only and --exclude ("--only second-wind").
 """
 import difflib
 import re
@@ -49,6 +53,7 @@ class RacerEntry:
     build: object  # Racer subclass or PowerRacer, called as build(name, identifier)
     in_default_pool: bool = True
     variant_of: str | None = None
+    expansion: str | None = None
 
     def make(self):
         return self.build(self.name, self.identifier)
@@ -61,7 +66,7 @@ def _normalize(name):
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
-def register(name, design, identifier=None, in_default_pool=False, variant_of=None):
+def register(name, design, identifier=None, in_default_pool=False, variant_of=None, expansion=None):
     """Add a racer. `design` is a Racer subclass or a Power subclass."""
     if name in ROSTER:
         raise ValueError(f"Racer {name!r} is already registered.")
@@ -72,7 +77,7 @@ def register(name, design, identifier=None, in_default_pool=False, variant_of=No
     if identifier is None:
         identifier = max((e.identifier for e in ROSTER.values()), default=0) + 1
 
-    entry = RacerEntry(name, identifier, design, in_default_pool, variant_of)
+    entry = RacerEntry(name, identifier, design, in_default_pool, variant_of, expansion)
     ROSTER[name] = entry
     return entry
 
@@ -92,6 +97,15 @@ def default_pool():
     return [e for e in ROSTER.values() if e.in_default_pool]
 
 
+def lookup_all(names):
+    """Entries for a list of names, where an expansion's name means all of its racers."""
+    entries = []
+    for name in names:
+        group = [e for e in ROSTER.values() if e.expansion and _normalize(e.expansion) == _normalize(name)]
+        entries += group or [lookup(name)]
+    return entries
+
+
 def build_pool(only=(), include=(), exclude=(), focus=()):
     """
     Resolve CLI-style selections into (pool, focus, replaced).
@@ -100,10 +114,10 @@ def build_pool(only=(), include=(), exclude=(), focus=()):
     focus    - entries seated in every race
     replaced - base racers dropped because one of their variants is racing
     """
-    pool = [lookup(n) for n in only] if only else default_pool()
-    pool += [lookup(n) for n in include]
+    pool = lookup_all(only) if only else default_pool()
+    pool += lookup_all(include)
     focus = [lookup(n) for n in focus]
-    excluded = {lookup(n).name for n in exclude}
+    excluded = {e.name for e in lookup_all(exclude)}
 
     racing = pool + focus
     replaced = sorted({e.variant_of for e in racing if e.variant_of})
@@ -182,3 +196,41 @@ for _cls, _name, _identifier in _STANDARD:
 # --- Variants and new designs (opt-in) ---------------------------------------
 
 register("ScoocherWeakened", Powers.ScoocherPowerWeakened, variant_of="Scoocher")
+
+# --- Second Wind expansion (opt-in) ------------------------------------------
+#
+# Not simulated yet:
+#   Critic, Le Saboteur, Mr. Dice Guy, Party Pooper, Stunner - change how dice work;
+#   Penguin, Spoilsport - change turns or end the race early;
+#   Doppelgangster, Mush, Null, Understudy - copy, gain or remove powers.
+# Can't be simulated in a single race:
+#   Re-Runner - joins later races; Switcharoo - swaps players, not racers.
+
+SECOND_WIND = "Second Wind"
+
+for _name, _power in [
+    ("BiteMark", Powers.BiteMarkPower),
+    ("Blunderdog", Powers.BlunderdogPower),
+    ("Cheatah", Powers.CheatahPower),
+    ("Diva", Powers.DivaPower),
+    ("Gloth", Powers.GlothPower),
+    ("HogKnight", Powers.HogKnightPower),
+    ("Hopfrog", Powers.HopfrogPower),
+    ("Hotel", Powers.HotelPower),
+    ("Icarus", Powers.IcarusPower),
+    ("Kingtripper", Powers.KingtripperPower),
+    ("Kraken", Powers.KrakenPower),
+    ("MagicalAthlete", Powers.MagicalAthletePower),
+    ("Mole", Powers.MolePower),
+    ("Nemesis", Powers.NemesisPower),
+    ("NepoBaby", Powers.NepoBabyPower),
+    ("Overtaker", Powers.OvertakerPower),
+    ("ShowOff", Powers.ShowOffPower),
+    ("Soulmate", Powers.SoulmatePower),
+    ("SpeedDemon", Powers.SpeedDemonPower),
+    ("Stepdad", Powers.StepdadPower),
+    ("Streaker", Powers.StreakerPower),
+    ("Tail", Powers.TailPower),
+    ("TheHose", Powers.TheHosePower),
+]:
+    register(_name, _power, expansion=SECOND_WIND)
