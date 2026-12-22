@@ -200,7 +200,6 @@ register("ScoocherWeakened", Powers.ScoocherPowerWeakened, variant_of="Scoocher"
 # --- Second Wind expansion (opt-in) ------------------------------------------
 #
 # Not simulated yet:
-#   Critic, Le Saboteur, Mr. Dice Guy, Party Pooper, Stunner - change how dice work;
 #   Penguin, Spoilsport - change turns or end the race early;
 #   Doppelgangster, Mush, Null, Understudy - copy, gain or remove powers.
 # Can't be simulated in a single race:
@@ -232,5 +231,11 @@ for _name, _power in [
     ("Streaker", Powers.StreakerPower),
     ("Tail", Powers.TailPower),
     ("TheHose", Powers.TheHosePower),
+    # Added later, so at the end: a racer's identifier follows from its place here.
+    ("LeSaboteur", Powers.LeSaboteurPower),
+    ("MrDiceGuy", Powers.MrDiceGuyPower),
+    ("PartyPooper", Powers.PartyPooperPower),
+    ("Stunner", Powers.StunnerPower),
+    ("Critic", Powers.CriticPower),
 ]:
     register(_name, _power, expansion=SECOND_WIND)

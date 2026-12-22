@@ -50,7 +50,7 @@ Racer names ignore case and punctuation, so `--focus mouth` finds M.O.U.T.H.
 
 ### Second Wind expansion
 
-23 of the 36 *Magical Athlete: Second Wind* racers and the Whirly World track are
+28 of the 36 *Magical Athlete: Second Wind* racers and the Whirly World track are
 in. The racers are opt-in, so runs without them still match your earlier results:
 
 ```bash
@@ -62,7 +62,6 @@ races them alone. In the viewer's New run form, use **Add Second Wind**.
 
 | Not in yet | Why |
 | --- | --- |
-| Critic, Le Saboteur, Mr. Dice Guy, Party Pooper, Stunner | change how dice work |
 | Penguin, Spoilsport | change turns or end the race early |
 | Doppelgangster, Mush, Null, Understudy | copy, gain or remove powers |
 | Twisty Twirl | plays like Mild Mile until the Twist cards are in |
@@ -78,6 +77,13 @@ Things to know when reading results:
 - Cheatah and the player guessing its number both play the best mixed strategy.
 - Soulmate picks at random, avoiding racers that are dangerous to stand with.
 - The hog stays in play when Hog Knight is out of the race.
+- Critic's player decides whether a racer ahead rerolls. They judge the first roll,
+  before the racer's own rerolls (Magician, Show-Off) and before anyone reacts to it.
+- Each of Mr. Dice Guy's six dice counts as a roll, so two 1s move Inchworm twice.
+- Next to Stunner, Skipper and Genius could take extra turns forever. After 10 that
+  leave everyone exactly where they were, play passes on.
+- About 1 race in 6,000 with the expansion still stalls, because nobody next to
+  Stunner can move (with Gunk and The Hose, say). They're reported as stalled.
 
 ### Investigating one game
 
@@ -235,7 +241,7 @@ combination, up to 50). `python -m sim sweep --list` shows what's tunable:
 | `RubberBand.MIN_GAIN` | 4 |
 | `Sisyphus.STARTING_POINTS` | 4 |
 | `Suckerfish.MIN_RIDE_DISTANCE` | 4 |
-| Second Wind | 11 more, such as `Kraken.GRAB_DISTANCE` and `SpeedDemon.CARRIED_POINTS` |
+| Second Wind | 15 more, such as `Kraken.GRAB_DISTANCE` and `SpeedDemon.CARRIED_POINTS` |
 
 To make another number tunable, move it into a class attribute in capitals and
 read it as `self.NAME` in the power:
@@ -257,7 +263,7 @@ start a **New run from this**, which keeps the changed setting. Use
 
 `rl/` turns the simulator into a multi-agent reinforcement learning environment.
 An agent makes the choices the cards give players during a race: whether to reroll,
-who to swap with, where to move a bomb, and so on (23 kinds, about 19 per race).
+who to swap with, where to move a bomb, and so on (25 kinds, about 19 per race).
 Everything else plays by the same rules and dice as `python -m sim run`.
 
 ```python

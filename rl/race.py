@@ -67,7 +67,8 @@ class Checkpoint:
     """The race at the start of a turn. Restores objects in place, so references to them stay good."""
 
     # The game's own containers, which turns change in place.
-    CONTAINERS = ("finish_order", "bombs", "seen_chain_states", "seen_track_states", "romantic_seen_states")
+    CONTAINERS = ("finish_order", "bombs", "seen_chain_states", "seen_track_states", "romantic_seen_states",
+                  "extra_turns")
 
     def __init__(self, game):
         self.game = game
