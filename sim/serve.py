@@ -154,7 +154,8 @@ def roster_info():
     found, errors = tracks.scan()
     return {
         "racers": [
-            {"name": e.name, "identifier": e.identifier, "default": e.in_default_pool, "variant_of": e.variant_of}
+            {"name": e.name, "identifier": e.identifier, "default": e.in_default_pool, "variant_of": e.variant_of,
+             "expansion": e.expansion}
             for e in roster.ROSTER.values()
         ],
         "tracks": [{"key": key, **tracks.track_to_json(t)} for key, t in found.items()],

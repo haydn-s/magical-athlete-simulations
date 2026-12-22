@@ -1,0 +1,19 @@
+{
+  "name": "Whirly World",
+  "length": 30,
+  "description": "Second Wind. Whirl positions come from the fan simulator magsim; check them against the printed board.",
+  "spaces": {
+    "4": { "warp": 6 },
+    "6": { "warp": 4 },
+    "8": { "warp": 12 },
+    "11": { "warp": 15 },
+    "12": { "warp": 8 },
+    "15": { "warp": 11 },
+    "17": { "warp": 22 },
+    "20": { "warp": 23 },
+    "22": { "warp": 17 },
+    "23": { "warp": 20 },
+    "24": { "warp": 28 },
+    "28": { "warp": 24 }
+  }
+}

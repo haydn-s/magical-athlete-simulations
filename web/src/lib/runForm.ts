@@ -24,6 +24,15 @@ export const settingKey = (o: { power: string; setting: string }) => `${o.power}
 export const MAX_SEED = Number.MAX_SAFE_INTEGER;
 export const MAX_LABEL = 60;
 
+/** Expansion racers by expansion, in roster order. */
+export function expansionsOf(racers: RosterInfo["racers"]): [string, RosterInfo["racers"]][] {
+  const groups = new Map<string, RosterInfo["racers"]>();
+  for (const racer of racers) {
+    if (racer.expansion) groups.set(racer.expansion, [...(groups.get(racer.expansion) ?? []), racer]);
+  }
+  return [...groups];
+}
+
 export function defaultForm(roster: RosterInfo): RunForm {
   const { defaults } = roster;
   return {

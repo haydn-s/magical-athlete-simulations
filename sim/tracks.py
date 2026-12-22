@@ -11,13 +11,15 @@ the viewer). A track file looks like this:
         "1": {"points": 1},
         "5": {"trip": true},
         "7": {"move": 3},
-        "16": {"move": -4}
+        "16": {"move": -4},
+        "20": {"warp": 23}
       }
     }
 
 Spaces run from 1 to length - 1 (0 is Start, length is the finish line). An effect
-is a point chip ("points"), a trip ("trip"), or an arrow ("move", negative to go
-back); a space can combine them. Files are read fresh whenever tracks are listed
+is a point chip ("points"), a trip ("trip"), an arrow ("move", negative to go
+back) or a whirl ("warp", the space it leads to); a space can combine them, except
+an arrow with a whirl. Files are read fresh whenever tracks are listed
 or looked up, so edits show up without restarting anything. A file anywhere on
 disk can also be raced with `--track path/to/track.json`.
 """
@@ -33,7 +35,7 @@ TRACKS_DIR = os.path.join(ROOT, "tracks")
 MIN_LENGTH = 10
 MAX_LENGTH = 200
 KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-SPACE_KEYS = {"trip", "move", "points"}
+SPACE_KEYS = {"trip", "move", "points", "warp"}
 
 
 class TrackError(ValueError):
@@ -76,11 +78,12 @@ def track_from_spec(spec, source="track"):
             raise TrackError(f'{where}: expected effects like {{"trip": true}} or {{"move": 3}}.')
         unknown = sorted(set(effects) - SPACE_KEYS)
         if unknown:
-            raise TrackError(f"{where}: unknown effect {', '.join(map(repr, unknown))} (use trip, move, points).")
+            raise TrackError(f"{where}: unknown effect {', '.join(map(repr, unknown))} (use trip, move, points, warp).")
 
         trip = effects.get("trip", False)
         move = effects.get("move", 0)
         points = effects.get("points", 0)
+        warp = effects.get("warp")
         if not isinstance(trip, bool):
             raise TrackError(f"{where}: trip must be true or false.")
         for label, value in (("move", move), ("points", points)):
@@ -88,9 +91,16 @@ def track_from_spec(spec, source="track"):
                 raise TrackError(f"{where}: {label} must be a whole number.")
         if not 0 <= position + move <= length:
             raise TrackError(f"{where}: an arrow of {move:+d} would leave the track.")
-        if not (trip or move or points):
-            raise TrackError(f"{where} has no effect; remove it or add trip, move or points.")
-        spaces[position] = TrackSpace(trip=trip, move=move, points=points)
+        if warp is not None:
+            if isinstance(warp, bool) or not isinstance(warp, int):
+                raise TrackError(f"{where}: warp must be the number of the space it leads to.")
+            if not 1 <= warp < length or warp == position:
+                raise TrackError(f"{where}: warp must lead to another space from 1 to {length - 1}.")
+            if move:
+                raise TrackError(f"{where}: a space can't have both move and warp.")
+        if not (trip or move or points or warp):
+            raise TrackError(f"{where} has no effect; remove it or add trip, move, points or warp.")
+        spaces[position] = TrackSpace(trip=trip, move=move, points=points, warp=warp)
 
     return Track(name=name.strip(), length=length, spaces=dict(sorted(spaces.items())))
 
@@ -100,7 +110,7 @@ def track_to_json(track):
         "name": track.name,
         "length": track.length,
         "spaces": [
-            {"position": position, "trip": space.trip, "move": space.move, "points": space.points}
+            {"position": position, "trip": space.trip, "move": space.move, "points": space.points, "warp": space.warp}
             for position, space in sorted(track.spaces.items())
         ],
     }

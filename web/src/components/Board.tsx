@@ -98,9 +98,19 @@ const Spaces = memo(function Spaces({
   for (let p = 1; p <= layout.length; p++) {
     const box = layout.cell(p);
     const space = effects.get(p);
-    const kind = space?.trip ? "trip" : space?.move ? (space.move > 0 ? "forward" : "back") : space?.points ? "points" : "";
+    const kind = space?.trip
+      ? "trip"
+      : space?.warp
+        ? "whirl"
+        : space?.move
+          ? space.move > 0
+            ? "forward"
+            : "back"
+          : space?.points
+            ? "points"
+            : "";
     const label = space
-      ? [space.trip && "Trip", space.move && `${space.move > 0 ? "+" : "−"}${Math.abs(space.move)}`, space.points && `+${space.points} pt`]
+      ? [space.trip && "Trip", space.warp && `Whirl ${space.warp}`, space.move && `${space.move > 0 ? "+" : "−"}${Math.abs(space.move)}`, space.points && `+${space.points} pt`]
           .filter(Boolean)
           .join(" ")
       : "";

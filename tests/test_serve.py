@@ -138,7 +138,8 @@ class JobsApiTest(unittest.TestCase):
         racers = {r["name"]: r for r in info["racers"]}
         self.assertTrue(racers["Scoocher"]["default"])
         self.assertEqual(racers["ScoocherWeakened"], {"name": "ScoocherWeakened", "identifier": 55,
-                                                      "default": False, "variant_of": "Scoocher"})
+                                                      "default": False, "variant_of": "Scoocher", "expansion": None})
+        self.assertEqual(racers["Diva"]["expansion"], "Second Wind")
         self.assertIn("wild", [t["key"] for t in info["tracks"]])
         self.assertEqual(info["defaults"]["players"], 7)
 

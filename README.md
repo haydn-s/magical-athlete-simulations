@@ -34,7 +34,7 @@ If you leave out `--seed`, a random one is picked and recorded.
 | `--players` | 7 | racers per game |
 | `--places` | 2 | finishers before the race ends (5 and 3 point chips) |
 | `--focus NAME` | | seat this racer in every game (repeatable) |
-| `--include NAME` | | add an opt-in design or variant to the pool |
+| `--include NAME` | | add an opt-in design, a variant or `second-wind` to the pool |
 | `--exclude NAME` | | remove a racer from the pool |
 | `--only NAME,...` | | use exactly these racers as the pool |
 | `--set RACER.SETTING=VALUE` | | change a power setting for this run, e.g. `Sisyphus.STARTING_POINTS=3` (repeatable) |
@@ -46,6 +46,37 @@ If you leave out `--seed`, a random one is picked and recorded.
 
 Racer names ignore case and punctuation, so `--focus mouth` finds M.O.U.T.H.
 `python -m sim list` shows every racer and track.
+
+### Second Wind expansion
+
+23 of the 36 *Magical Athlete: Second Wind* racers and the Whirly World track are
+in. The racers are opt-in, so runs without them still match your earlier results:
+
+```bash
+python -m sim run -n 50000 --track whirly --include second-wind
+```
+
+`--include second-wind` adds them to the standard pool, and `--only second-wind`
+races them alone. In the viewer's New run form, use **Add Second Wind**.
+
+| Not in yet | Why |
+| --- | --- |
+| Critic, Le Saboteur, Mr. Dice Guy, Party Pooper, Stunner | change how dice work |
+| Penguin, Spoilsport | change turns or end the race early |
+| Doppelgangster, Mush, Null, Understudy | copy, gain or remove powers |
+| Twisty Twirl | plays like Mild Mile until the Twist cards are in |
+| Re-Runner, Switcharoo | only matter across several races or players |
+
+Things to know when reading results:
+
+- Card effects and Whirly World's whirl positions come from the fan project
+  [magsim](https://github.com/pschonev/magsim), not an official source. Its Wild
+  Wilds layout matches ours exactly, but check the whirls against your board.
+- A race starts everyone on 0 points. That undersells Speed Demon and Hotel, who
+  use points from earlier races. Set `SpeedDemon.CARRIED_POINTS` to see the effect.
+- Cheatah and the player guessing its number both play the best mixed strategy.
+- Soulmate picks at random, avoiding racers that are dangerous to stand with.
+- The hog stays in play when Hog Knight is out of the race.
 
 ### Investigating one game
 
@@ -203,6 +234,7 @@ combination, up to 50). `python -m sim sweep --list` shows what's tunable:
 | `RubberBand.MIN_GAIN` | 4 |
 | `Sisyphus.STARTING_POINTS` | 4 |
 | `Suckerfish.MIN_RIDE_DISTANCE` | 4 |
+| Second Wind | 11 more, such as `Kraken.GRAB_DISTANCE` and `SpeedDemon.CARRIED_POINTS` |
 
 To make another number tunable, move it into a class attribute in capitals and
 read it as `self.NAME` in the power:
@@ -273,14 +305,17 @@ viewer's New run form and on its **Tracks** page:
     "9": { "trip": true },
     "14": { "move": 4 },
     "22": { "move": -3 },
-    "31": { "trip": true, "points": 1 }
+    "31": { "trip": true, "points": 1 },
+    "33": { "warp": 36 }
   }
 }
 ```
 
 - Spaces run from 1 to `length − 1`. Start is 0 and the finish line is `length`.
 - A space can give a point chip (`points`), trip (`trip`), or be an arrow
-  (`move`, negative to go back). It can combine these.
+  (`move`, negative to go back), or a whirl (`warp`, the space it leads to). It
+  can combine these, except an arrow with a whirl. A whirl works one way; for a
+  two-way whirl, give both spaces a `warp`.
 - Lengths from 10 to 200 work. Arrows can't point off the track.
 - Mistakes get a plain explanation, in `python -m sim list` and on the Tracks
   page. Files are re-read when they change, so edit and reload.
@@ -298,6 +333,8 @@ identical):
 | Mad Bomber | bombs on 8, 20, 29 | the same fractions of the track, moved off marked spaces |
 | High Five | spaces 5–25 | every multiple of 5 before the finish |
 | Blimp | +3 below space 15 | +3 below the halfway point |
+| Nepo Baby | starts on 12, the first corner | the same fraction of the track |
+| Gloth | scores on 15 or less, the second corner | the same fraction of the track |
 
 ## Tests
 
@@ -305,7 +342,8 @@ identical):
 python -m unittest discover tests
 ```
 
-These cover the harness, not racer mechanics:
+`tests/test_second_wind.py` checks each Second Wind racer's rules with scripted
+dice. The rest cover the harness, not racer mechanics:
 
 - determinism across seeds, worker counts and hash seeds
 - focus and variant lineups

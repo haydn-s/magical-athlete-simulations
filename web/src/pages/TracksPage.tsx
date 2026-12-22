@@ -56,7 +56,7 @@ export function TracksPage() {
 
       <Card
         title="Design a track"
-        note="Save a file like this in the tracks folder (its file name becomes the track’s key), then reload. Spaces run from 1 to length − 1; arrows can’t point off the track."
+        note="Save a file like this in the tracks folder (its file name becomes the track’s key), then reload. Spaces run from 1 to length − 1; arrows can’t point off the track. For a whirl, use “warp” with the number of the space it leads to."
         actions={<CopyButton text={TEMPLATE} label="Copy template" />}
       >
         <pre className="template">
@@ -74,6 +74,7 @@ function TrackCard({ trackKey, track }: { trackKey: string; track: TrackInfo }) 
     forward: track.spaces.filter((s) => s.move > 0).length,
     back: track.spaces.filter((s) => s.move < 0).length,
     points: track.spaces.filter((s) => s.points).length,
+    whirls: track.spaces.filter((s) => s.warp).length,
   };
 
   return (
@@ -82,7 +83,7 @@ function TrackCard({ trackKey, track }: { trackKey: string; track: TrackInfo }) 
       note={
         <>
           <code>{trackKey}</code> · {track.length} spaces · {counts.trip} trip, {counts.forward} forward arrows,{" "}
-          {counts.back} back arrows, {counts.points} point spaces
+          {counts.back} back arrows, {counts.points} point spaces, {counts.whirls} whirl spaces
         </>
       }
       actions={

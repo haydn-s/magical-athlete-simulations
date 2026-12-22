@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { Fragment, useMemo, useState, type FormEvent } from "react";
 import { Badge, Card, CopyButton, LoadError, Loading, Notice } from "../components/ui";
 import { fetchRoster, fetchRun, startJob, useLoad } from "../lib/api";
 import { refreshJobs } from "../lib/jobs";
@@ -7,6 +7,7 @@ import {
   defaultForm,
   effectivePool,
   equivalentCommand,
+  expansionsOf,
   formFromRun,
   replacedBases,
   settingKey,
@@ -242,7 +243,7 @@ function FocusPicker({
 }) {
   const available = roster.racers.filter((r) => !form.focus.includes(r.name));
   const standard = available.filter((r) => r.default);
-  const optIn = available.filter((r) => !r.default);
+  const optIn = available.filter((r) => !r.default && !r.expansion);
 
   return (
     <Card
@@ -285,6 +286,15 @@ function FocusPicker({
               </option>
             ))}
           </optgroup>
+          {expansionsOf(available).map(([expansion, racers]) => (
+            <optgroup key={expansion} label={expansion}>
+              {racers.map((r) => (
+                <option key={r.name} value={r.name}>
+                  {r.name}
+                </option>
+              ))}
+            </optgroup>
+          ))}
         </select>
       </div>
     </Card>
@@ -421,14 +431,27 @@ function PoolPicker({
           <button type="button" className="button small" onClick={() => setPool(new Set(standard))}>
             Standard racers
           </button>
+          {expansionsOf(roster.racers).map(([expansion, racers]) => (
+            <button
+              key={expansion}
+              type="button"
+              className="button small"
+              onClick={() => setPool(new Set([...selected, ...racers.map((r) => r.name)]))}
+            >
+              Add {expansion}
+            </button>
+          ))}
           <button type="button" className="button small" onClick={() => setPool(new Set())}>
             None
           </button>
         </div>
       }
     >
-      {group("Variants and new designs", visible.filter((r) => !r.default))}
+      {group("Variants and new designs", visible.filter((r) => !r.default && !r.expansion))}
       {group("Standard racers", visible.filter((r) => r.default))}
+      {expansionsOf(visible).map(([expansion, racers]) => (
+        <Fragment key={expansion}>{group(expansion, racers)}</Fragment>
+      ))}
       {visible.length === 0 && <p className="muted">No racers match “{query}”.</p>}
     </Card>
   );

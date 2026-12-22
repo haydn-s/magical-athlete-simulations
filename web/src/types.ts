@@ -94,6 +94,8 @@ export interface RosterRacer {
   identifier: number;
   default: boolean;
   variant_of: string | null;
+  /** The expansion this racer comes from, e.g. "Second Wind". */
+  expansion?: string | null;
 }
 
 export interface RosterInfo {
@@ -157,6 +159,8 @@ export interface TrackSpace {
   trip: boolean;
   move: number;
   points: number;
+  /** Whirl: the space at its other end. Missing from runs saved before whirls existed. */
+  warp?: number | null;
 }
 
 export interface TrackInfo {
