@@ -23,8 +23,9 @@ class EventBus:
 
     # Events.py
 
-    def on(self, event_type, callback, priority=0):
-        self.listeners[event_type].append((priority, callback))
+    def on(self, event_type, callback, priority=0, always=False):
+        """always=True: heard even while Null has taken the racer's powers away."""
+        self.listeners[event_type].append((priority, callback, always))
         self.listeners[event_type].sort(key=lambda item: item[0])
         #print(
         #    "REGISTER",
@@ -47,7 +48,7 @@ class EventBus:
 
         #print("About to emit", event_type)
 
-        for priority, callback in self.listeners[event_type]:
+        for priority, callback, always in self.listeners[event_type]:
             #print("CALLING", callback)
             callback(game, event)
 

@@ -15,11 +15,13 @@ from Racers import Racer
 NO_YES = (False, True)
 
 
-def power_to_ask(racer, method):
+def power_to_ask(game, racer, method):
     """
     Which of a racer's powers knows best for the built-in play: the first with its own
     version of the method, else any. None for a racer without powers.
     """
+    if game.powers_are_off(racer):
+        return Power(racer)  # so it plays like a racer whose power does nothing
     for power in racer.powers:
         if getattr(type(power), method) is not getattr(Power, method):
             return power
@@ -37,6 +39,12 @@ class Power:
 
     def register(self, bus):
         pass
+
+    def forget(self):
+        """
+        Null has this power switched off, so an event passed it by. Drop anything it was
+        remembering for later this turn. What lasts all race stays.
+        """
 
     def public_state(self):
         """
@@ -238,7 +246,7 @@ class BlackHolePower(Power):
         # Huge Baby exception:
         # Huge Baby cannot share Black Hole's space.
         # If Huge Baby is within 1, Black Hole trips it but does not pull it.
-        if mover.has_power(HugeBabyPower):
+        if mover in game.active_holders(HugeBabyPower):
             #mover.is_tripped = True
             game.trip_racer(mover, source="Black Hole")
             self.activate_power(
@@ -375,6 +383,9 @@ class CollectorPower(Power):
 
     def public_state(self):
         return len(self.rolls_seen) / 6, None
+
+    def forget(self):
+        self.can_move_this_turn = True
 
     def main_move_for(self, game, roll):
         return 0 if roll in self.rolls_seen else roll
@@ -1046,6 +1057,9 @@ class GamblerPower(Power):
 class GeniusPower(Power):
     def __init__(self, owner):
         super().__init__(owner)
+        self.prediction = None
+
+    def forget(self):
         self.prediction = None
 
     def register(self, bus):
@@ -1883,9 +1897,12 @@ class RocketScientistPower(Power):
         super().__init__(owner)
         self.using_power_this_turn = False
 
+    def forget(self):
+        self.using_power_this_turn = False
+
     def register(self, bus):
         bus.on(RollEvent, self.after_roll)
-        bus.on(AfterMainEvent, self.after_main)
+        bus.on(AfterMainEvent, self.after_main, always=True)  # once it has doubled, the trip is due
 
     def after_roll(self, game, event):
         if self.inactive():
@@ -2177,7 +2194,7 @@ class SixSevenPower(Power):
 
     def register(self, bus):
         bus.on(BeforeRollEvent, self.before_roll)
-        bus.on(AfterMainEvent, self.after_turn)
+        bus.on(AfterMainEvent, self.after_turn, always=True)  # just counting
 
     def should_use_dicemonger_reroll(self, game, roll):
         if game. would_power_activation_finish_dicemonger():
@@ -2417,7 +2434,7 @@ class TrackerPower(Power):
         self.previous_racer = None
 
     def register(self, bus):
-        bus.on(RollEvent, self.after_roll)
+        bus.on(RollEvent, self.after_roll, always=True)  # everyone saw the roll
         bus.on(BeforeRollEvent, self.before_roll)
 
     def after_roll(self, game, event):
@@ -2483,6 +2500,9 @@ class TrackerPower(Power):
 class TrafficCopPower(Power):
     def __init__(self, owner):
         super().__init__(owner)
+        self.last_main_roll = None
+
+    def forget(self):
         self.last_main_roll = None
 
     def register(self, bus):
@@ -2724,6 +2744,9 @@ class UnderdogPower(Power):
         self.my_last_roll = None
         self.waiting_for_next_roll = False
 
+    def forget(self):
+        self.waiting_for_next_roll = False
+
     def register(self, bus):
         bus.on(FinalRollEvent, self.after_final_roll)
 
@@ -2873,6 +2896,10 @@ class PassingPower(Power):
         if event.move.direction < 0 or event.old_position == event.move.start_position:
             return
 
+        # Running past Null switches the power off before it can act.
+        if game.powers_are_off(self.owner, at=event.new_position):
+            return
+
         passed = game.racers_at_position(event.old_position, exclude=self.owner)
         if passed:
             self.pass_racers(game, event, passed)
@@ -2928,6 +2955,9 @@ class BiteMarkPower(PassingPower):
 class BlunderdogPower(Power):
     def __init__(self, owner):
         super().__init__(owner)
+        self.going_backward = False
+
+    def forget(self):
         self.going_backward = False
 
     def main_move_for(self, game, roll):
@@ -3059,7 +3089,7 @@ class CriticPower(Power):
 
     def worth(self, game, racer, roll, dice):
         """What a roll gains its racer in spaces, with a finish worth the whole track."""
-        power = power_to_ask(racer, "main_move_for")
+        power = power_to_ask(game, racer, "main_move_for")
         distance = power.main_move_for(game, roll) if power else roll
         if game.is_sabotaged(racer, dice):
             distance = -distance
@@ -3169,8 +3199,8 @@ class HogKnightPower(Power):
         return 0.0, self.rider
 
     def register(self, bus):
-        bus.on(BeforeMainEvent, self.before_main)
-        bus.on(AfterMoveEvent, self.after_move)
+        bus.on(BeforeMainEvent, self.before_main, always=True)
+        bus.on(AfterMoveEvent, self.after_move, always=True)
 
     def before_main(self, game, event):
         if event.racer is not self.rider or self.rider.finished or self.rider.eliminated:
@@ -3399,7 +3429,7 @@ class MagicalAthletePower(PassingPower):
 
     def register(self, bus):
         super().register(bus)
-        bus.on(StartTurnEvent, self.start_turn)
+        bus.on(StartTurnEvent, self.start_turn, always=True)  # only clears the last roll
         bus.on(FinalRollEvent, self.after_final_roll)
         bus.on(BeforeMainEvent, self.before_main, priority=-10)
 
@@ -3599,6 +3629,9 @@ class NemesisPower(Power):
         super().__init__(owner)
         self.matched = 0
 
+    def forget(self):
+        self.matched = 0
+
     def register(self, bus):
         bus.on(FinalRollEvent, self.after_final_roll)
         bus.on(EndTurnEvent, self.end_turn, priority=-10)
@@ -3632,6 +3665,26 @@ class NepoBabyPower(Power):
     def before_race(self, game, event):
         self.owner.position = game.track.first_corner
         game.log.append(f"{self.owner.name} starts the race on the first corner, space {self.owner.position}.")
+
+
+class NullPower(Power):
+    """Takes away the powers of racers ahead, in Game.powers_are_off, and slows them down here."""
+    PENALTY = 1
+
+    def register(self, bus):
+        bus.on(BeforeMainEvent, self.before_main)
+
+    def before_main(self, game, event):
+        if self.inactive() or event.racer.position <= self.owner.position:
+            return
+
+        old_distance = event.distance
+        event.distance -= self.PENALTY
+        self.activate_power(
+            game,
+            event,
+            f"{event.racer.name} is ahead of {self.owner.name}, so they have no powers and {old_distance} becomes {event.distance}."
+        )
 
 
 class OvertakerPower(Power):
