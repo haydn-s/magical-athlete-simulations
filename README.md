@@ -71,8 +71,8 @@ races them alone. In the viewer's New run form, use **Add Second Wind**.
 Things to know when reading results:
 
 - Card effects and Whirly World's whirl positions come from the fan project
-  [magsim](https://github.com/pschonev/magsim), not an official source. Its Wild
-  Wilds layout matches ours exactly, but check the whirls against your board.
+  [magsim](https://github.com/pschonev/magsim), not an official source. The whirl
+  positions have been checked against the printed board.
 - A race starts everyone on 0 points. That undersells Speed Demon and Hotel, who
   use points from earlier races. Set `SpeedDemon.CARRIED_POINTS` to see the effect.
 - Cheatah and the player guessing its number both play the best mixed strategy.
