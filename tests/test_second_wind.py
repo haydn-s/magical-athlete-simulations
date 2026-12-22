@@ -601,15 +601,182 @@ class RosterTest(unittest.TestCase):
     def test_expansion_is_opt_in(self):
         default = {e.name for e in roster.default_pool()}
         second_wind = {e.name for e in roster.ROSTER.values() if e.expansion == SECOND_WIND}
-        self.assertEqual(len(second_wind), 28)
+        self.assertEqual(len(second_wind), 30)
         self.assertFalse(default & second_wind)
         self.assertEqual(len(default), 54)
 
     def test_expansion_name_selects_all_its_racers(self):
         everyone, _, _ = roster.build_pool(include=["second-wind"])
-        self.assertEqual(len(everyone), 82)
+        self.assertEqual(len(everyone), 84)
         only, _, _ = roster.build_pool(only=["Second Wind"], exclude=["Diva"])
-        self.assertEqual(len(only), 27)
+        self.assertEqual(len(only), 29)
+
+
+class PenguinTest(unittest.TestCase):
+    def tripped(self, others=(), spots=(), rolls=(), at=5, track=None):
+        """Penguin, tripped and about to move, with these racers seated after it."""
+        game, racers = race(["Penguin", *others], [at, *spots], rolls, track=track)
+        racers[0].is_tripped = True
+        return game, racers
+
+    def test_trips_when_a_racer_passes(self):
+        for start, roll, tripped in ((3, 4, True), (3, 2, False), (5, 4, False), (6, 4, False), (0, 4, False)):
+            with self.subTest(start=start, roll=roll):  # past, onto, from the same space, from ahead, short of
+                game, racers = race(["Powerless", "Penguin"], [start, 5], [roll])
+                game.take_turn()
+                self.assertEqual((racers[1].is_tripped, racers[1].position), (tripped, 5))
+
+    def test_trips_whatever_way_it_is_passed(self):
+        game, racers = race(["Powerless", "Penguin", "Powerless"], [27, 29, 0], [6])  # over the finish line
+        game.take_turn()
+        self.assertTrue(racers[0].finished and racers[1].is_tripped)
+        game, racers = race(["Leaptoad", "Penguin"], [4, 5], [2])  # jumped over
+        game.take_turn()
+        self.assertEqual((racers[0].position, racers[1].is_tripped), (7, True))
+        game, racers = race(["Powerless", "Penguin"], [3, 5])  # a move that isn't a main move
+        game.move_racer(racers[0], 4, source="power")
+        self.assertTrue(racers[1].is_tripped)
+
+    def test_going_backward_or_through_a_whirl_is_not_passing(self):
+        game, racers = race(["Powerless", "Penguin"], [8, 5])
+        game.move_racer(racers[0], -6)
+        self.assertFalse(racers[1].is_tripped)
+        track = Track(name="Whirl", length=30, spaces={4: TrackSpace(warp=9), 9: TrackSpace(warp=4)})
+        game, racers = race(["Powerless", "Penguin"], [1, 6], [3], track)
+        game.take_turn()
+        self.assertEqual((racers[0].position, racers[1].is_tripped), (9, False))
+
+    def test_a_move_inside_another_still_counts_as_one_pass(self):
+        # Streaker scores for passing the racer on 4, Scoocher moves for that, and Streaker runs on past Penguin.
+        game, racers = race(["Streaker", "Powerless", "Scoocher", "Penguin"], [3, 4, 20, 5], [4])
+        game.take_turn()
+        self.assertEqual((racers[0].points, racers[3].is_tripped), (1, True))
+        self.assertEqual(racers[2].position, 22)  # once for Streaker, once for Penguin
+
+    def test_scoocher_moves_for_the_trip_and_for_the_doubling(self):
+        game, racers = race(["Powerless", "Penguin", "Scoocher"], [3, 5, 15], [4, 1])
+        game.take_turn()
+        self.assertEqual(racers[2].position, 16)
+        game.take_turn()
+        self.assertEqual(positions(racers), [7, 7, 17])
+
+    def test_a_tripped_penguin_doubles_its_roll_then_gets_up(self):
+        game, racers = self.tripped(rolls=[3, 3])
+        game.take_turn()
+        self.assertEqual((racers[0].position, racers[0].is_tripped), (11, False))
+        game.take_turn()
+        self.assertEqual(racers[0].position, 14)
+
+    def test_only_the_roll_is_doubled(self):
+        for other, end in (("Gunk", 10), ("LeSaboteur", 4)):  # 3 x 2 - 1, and 3 x 2 backward
+            with self.subTest(other=other):
+                game, racers = self.tripped([other], [20], [3], at=5 if other == "Gunk" else 10)
+                game.take_turn()
+                self.assertEqual(racers[0].position, end)
+
+    def test_a_trip_where_the_move_ends_is_a_new_one(self):
+        track = Track(name="Trip", length=30, spaces={11: TrackSpace(trip=True)})
+        for others, spots in (((), ()), (("Banana",), (8,))):
+            with self.subTest(others=others):
+                game, racers = self.tripped(others, spots, [3], track=None if others else track)
+                game.take_turn()
+                self.assertEqual((racers[0].position, racers[0].is_tripped), (11, True))
+
+    def test_gets_up_when_the_main_move_is_not_a_roll_or_is_lost(self):
+        game, racers = self.tripped()
+        racers[0].virus_skip_main_turn = True
+        game.take_turn()
+        self.assertEqual((racers[0].position, racers[0].is_tripped), (7, False))
+        game, racers = self.tripped(["Inchworm"], [20], [1])
+        game.take_turn()
+        self.assertEqual((racers[0].position, racers[0].is_tripped), (5, False))
+
+    def test_can_slide_over_the_finish_line(self):
+        game, racers = self.tripped(["Powerless"], [0], [4], at=23)
+        game.take_turn()
+        self.assertEqual((racers[0].finished, racers[0].points), (True, 5))
+        self.assertNotIn("Penguin gets back up.", game.log)
+
+    def test_other_racers_still_lose_their_move(self):
+        game, racers = race(["Powerless", "Penguin"], [5, 0], [])
+        racers[0].is_tripped = True
+        game.take_turn()
+        self.assertEqual((racers[0].position, racers[0].is_tripped), (5, False))
+
+    def test_rivals_know_not_to_trip_it(self):
+        game, racers = race(["Kingtripper", "Penguin"], [0, 9], [1])
+        game.take_turn()
+        self.assertFalse(racers[1].is_tripped)
+        game, racers = race(["Kingtripper", "Penguin", "Powerless"], [0, 9, 9], [1])
+        game.take_turn()
+        self.assertEqual([r.is_tripped for r in racers], [False, False, True])
+        game, racers = race(["Wrangler", "Penguin"], [0, 25], [1])
+        game.take_turn()
+        self.assertFalse(racers[1].is_tripped)
+
+    def test_critic_counts_the_doubling(self):
+        game, racers = race(["Penguin", "Critic"], [22, 5])
+        critic, roll = racers[1].powers[0], RollEvent(racer=racers[0], value=4, dice=(4,))
+        racers[0].is_tripped = True  # 4 doubled wins
+        self.assertGreaterEqual(critic.worth(game, racers[0], 4, roll.dice), 30)
+        racers[0].is_tripped = False
+        self.assertEqual(critic.worth(game, racers[0], 4, roll.dice), 4)
+
+
+class SpoilsportTest(unittest.TestCase):
+    def test_cancels_when_everyone_is_well_ahead(self):
+        for spots, cancelled in (([5, 9], True), ([4, 9], False), ([0, 20], False)):
+            with self.subTest(spots=spots):
+                game, racers = race(["Spoilsport", "Powerless", "Powerless"], [0, *spots], [3])
+                game.take_turn()
+                self.assertEqual(game.race_over(), cancelled)
+                self.assertEqual([r.points for r in racers], [3 if cancelled else 0, 0, 0])
+                self.assertEqual(racers[0].position, 0 if cancelled else 3)
+
+    def test_only_looks_at_racers_still_racing(self):
+        game, racers = race(["Spoilsport", "Powerless", "Powerless", "Powerless"], [20, 26, 22, 21])
+        racers[2].eliminated = True
+        racers[3].finished = True
+        game.take_turn()
+        self.assertTrue(game.race_cancelled)
+        game, racers = race(["Spoilsport", "Powerless"], [0, 9], [3])  # nobody left to be ahead
+        racers[1].eliminated = True
+        game.take_turn()
+        self.assertEqual((game.race_cancelled, racers[0].position), (False, 3))
+
+    def test_cancels_on_its_own_turn_only_and_even_when_tripped(self):
+        game, racers = race(["Powerless", "Spoilsport"], [9, 0], [1])
+        racers[1].is_tripped = True
+        game.take_turn()
+        self.assertFalse(game.race_cancelled)
+        game.take_turn()
+        self.assertTrue(game.race_cancelled)
+
+    def test_a_racer_who_finished_keeps_their_points(self):
+        game, racers = race(["Powerless", "Spoilsport", "Powerless"], [29, 3, 20], [1])
+        game.run_race()
+        self.assertEqual([r.points for r in racers], [5, 3, 0])
+
+    def test_nobody_reacts_to_the_end_except_gloth(self):
+        # Heckler and Scoocher would each cross the line if they could still move.
+        game, racers = race(["Spoilsport", "Heckler", "Scoocher", "Gloth"], [0, 29, 29, 8])
+        results = game.run_race()
+        self.assertEqual([r.points for r in racers], [3, 0, 0, 3])
+        self.assertEqual(positions(racers), [0, 29, 29, 8])
+        self.assertIs(results[-1], racers[0])
+
+    def test_a_cancelled_race_is_recorded_without_a_winner(self):
+        config, _ = batch.build_config(
+            games=300, seed=5, track="whirly", include=["second-wind"], focus=["Spoilsport", "SpeedDemon"])
+        cancelled = 0
+        for _, _, records in run_batch(config, workers=1, keep_records=True):
+            for record in records:
+                self.assertFalse(record["stalled"], record)
+                spoilsport = next(r for r in record["racers"] if r["name"] == "Spoilsport")
+                finishers = sum(r["finished"] for r in record["racers"])
+                if finishers < 2 and spoilsport["points"] >= 3 and not spoilsport["finished"]:
+                    cancelled += 1
+        self.assertGreater(cancelled, 20)
 
 
 class SoakTest(unittest.TestCase):

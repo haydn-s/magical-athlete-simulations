@@ -111,6 +111,7 @@ class MoveEvent(Event):
     source: str = "main"
     tripped: bool = False
     cancelled: bool = False
+    start_position: int = 0
 
 @dataclass
 class AfterMoveEvent(Event):
