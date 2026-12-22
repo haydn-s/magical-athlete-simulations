@@ -18,6 +18,9 @@ from sim.tracks import TrackError, track_from_spec
 class ScriptedDice(random.Random):
     """Rolls the given numbers in order; choices between equals take the first."""
 
+    def __new__(cls, rolls):
+        return super().__new__(cls)  # before Python 3.11, Random tries to hash what it's given
+
     def __init__(self, rolls):
         super().__init__(0)
         self.rolls = list(rolls)
