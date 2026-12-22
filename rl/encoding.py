@@ -1,0 +1,157 @@
+"""
+What an agent sees and the actions it can pick, as fixed-size arrays.
+
+Everything is from the point of view of the player who is choosing: seat offset 0
+is them, 1 is the racer to their left (next in turn order), and so on. An action
+number therefore means the same thing whichever seat an agent is in.
+
+Actions, for P racers per race:
+
+    0                    no / don't use the power
+    1                    yes
+    2 to 7               the number 1 to 6 (a die to set or guess, or which bomb)
+    8 to 6+P             the racer 1 to P-1 seats to the left
+    then P-1 more        push that racer forward 1 (Traffic Cop)
+    then P-1 more        pull that racer back 1 (Traffic Cop)
+"""
+from array import array
+
+from Powers import CrossingGuardPower
+
+# Sent instead of an action number, to have the simulator pick for this player.
+HEURISTIC = -1  # what the built-in racer logic would do
+RANDOM = -2     # any legal action
+
+# Every kind of choice in the engine (the `kind` passed to Game.decide).
+# Only add to the end: agents see a kind as its position in this list.
+KINDS = (
+    "dicemonger", "skip roll", "reroll", "roll again", "double", "save roll", "cheer", "duel", "swap",
+    "hypnotize", "join pair", "move bomb", "snap", "ride", "direct traffic", "wrangle", "set die",
+    "guess die", "diva swap", "trip leader", "grab", "drop in", "soulmate",
+)
+KIND_INDEX = {kind: i for i, kind in enumerate(KINDS)}
+
+NO, YES, FIRST_NUMBER, FIRST_RACER = 0, 1, 1, 7  # number n is action 1 + n; offset k is action 7 + k
+
+GLOBAL_FEATURES = ("spaces left / 30", "value / 10", "my turn", "scoring places left", "racers still in", "turn / 100")
+DIE_FACES = 6  # the value again, one feature per number: easier to learn from than its size
+RACER_FEATURES = ("position", "finished", "eliminated", "tripped", "points / 10", "virus", "their turn",
+                  "power progress", "attached")
+SPACE_FEATURES = ("moves me / 5", "trips me", "points", "bomb", "crosswalk")
+LOOKAHEAD = 12  # spaces ahead of the chooser that are described
+
+
+class Encoding:
+    """Sizes and encoding for one track and number of racers."""
+
+    def __init__(self, track, players):
+        self.track = track
+        self.players = players
+        self.num_actions = FIRST_RACER + 1 + 3 * (players - 1)
+        self.first_push = FIRST_RACER + players - 1
+        self.first_pull = self.first_push + players - 1
+
+        self.racer_start = len(GLOBAL_FEATURES) + DIE_FACES + len(KINDS)
+        self.track_start = self.racer_start + players * len(RACER_FEATURES)
+        self.num_features = self.track_start + LOOKAHEAD * len(SPACE_FEATURES)
+
+        self._faces = [[float(face == value) for face in range(1, DIE_FACES + 1)] for value in range(DIE_FACES + 1)]
+        self._kinds = [[float(i == k) for i in range(len(KINDS))] for k in range(len(KINDS))]
+        self._ahead = [self._spaces_ahead(position) for position in range(track.length + 1)]
+
+    def _spaces_ahead(self, position):
+        features = []
+        for space in range(position + 1, position + 1 + LOOKAHEAD):
+            effect = self.track.spaces.get(space)
+            if effect is None:
+                features += (0.0, 0.0, 0.0, 0.0, 0.0)
+            else:
+                carried = effect.warp - space if effect.warp is not None else effect.move
+                features += (carried / 5, float(effect.trip), float(effect.points), 0.0, 0.0)
+        return features
+
+    def feature_names(self):
+        names = list(GLOBAL_FEATURES) + [f"value is {face}" for face in range(1, DIE_FACES + 1)]
+        names += [f"choice: {kind}" for kind in KINDS]
+        names += [f"racer +{offset}: {name}" for offset in range(self.players) for name in RACER_FEATURES]
+        names += [f"space +{ahead}: {name}" for ahead in range(1, LOOKAHEAD + 1) for name in SPACE_FEATURES]
+        return names
+
+    def actions(self, game, seat, kind, options):
+        """{action number: option} for every legal pick."""
+        players = self.players
+        legal = {}
+        for i, option in enumerate(options):
+            if option is None or option is False:
+                action = NO
+            elif option is True:
+                action = YES
+            elif kind == "move bomb":
+                action = FIRST_NUMBER + i
+            elif kind == "join pair":
+                # Named by the nearer (by seat) of the two racers standing there.
+                action = FIRST_RACER + min(
+                    (game.racers.index(racer) - seat) % players for racer in game.racers_at_position(option)
+                )
+            elif isinstance(option, int):
+                action = FIRST_NUMBER + option
+            elif isinstance(option, tuple):
+                racer, direction = option
+                first = self.first_push if direction > 0 else self.first_pull
+                action = first + (game.racers.index(racer) - seat) % players
+            else:
+                action = FIRST_RACER + (game.racers.index(option) - seat) % players
+            legal[action] = option
+        return legal
+
+    def observe(self, game, seat, kind, value):
+        """(features, racer ids) as the player in this seat sees the race."""
+        racers = game.racers[seat:] + game.racers[:seat]
+        length = self.track.length
+        chooser = racers[0]
+        position = min(chooser.position, length)
+        current = game.racers[game.turn_index]
+
+        attached = []
+        progress = []
+        for racer in racers:
+            level = 0.0
+            for power in racer.powers:
+                level, other = power.public_state()
+                if other is not None:
+                    attached.append(other)
+            progress.append(level)
+
+        still_in = 0
+        seats = []
+        for racer, level in zip(racers, progress):
+            if not (racer.finished or racer.eliminated):
+                still_in += 1
+            seats += (
+                racer.position / length, racer.finished, racer.eliminated, racer.is_tripped, racer.points / 10,
+                racer.virus_skip_main_turn, racer is current, level, racer in attached,
+            )
+
+        features = [
+            (length - position) / 30,
+            value / 10,
+            chooser is current,
+            (game.places_to_award - len(game.finish_order)) / game.places_to_award,
+            still_in / len(racers),
+            game.turn_number / 100,
+        ]
+        features += self._faces[value if 0 < value <= DIE_FACES else 0]
+        features += self._kinds[KIND_INDEX[kind]]
+        features += seats
+        features += self._ahead[position]
+
+        width = len(SPACE_FEATURES)
+        for bomb in game.bombs:
+            if 0 < bomb - position <= LOOKAHEAD:
+                features[self.track_start + (bomb - position - 1) * width + 3] = 1.0
+        for guard in game.holders(CrossingGuardPower):
+            crosswalk = guard.get_power(CrossingGuardPower).crosswalk_position
+            if crosswalk is not None and 0 < crosswalk - position <= LOOKAHEAD:
+                features[self.track_start + (crosswalk - position - 1) * width + 4] = 1.0
+
+        return array("f", features), array("h", [racer.identifier for racer in racers])

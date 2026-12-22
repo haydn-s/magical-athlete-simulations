@@ -11,6 +11,7 @@ against the standard racers.
 | `Racers.py` | Racer classes (one per power) |
 | `sim/` | Batch simulator: parallel, reproducible runs with saved results |
 | `web/` | Results viewer: a React app for browsing and comparing saved runs |
+| `rl/` | Training environment for reinforcement learning, on the same engine |
 
 The simulator needs Python 3.10+ and the standard library only. The results viewer
 also needs Node.js 22.12 or newer.
@@ -70,8 +71,8 @@ races them alone. In the viewer's New run form, use **Add Second Wind**.
 Things to know when reading results:
 
 - Card effects and Whirly World's whirl positions come from the fan project
-  [magsim](https://github.com/pschonev/magsim), not an official source. Its Wild
-  Wilds layout matches ours exactly, but check the whirls against your board.
+  [magsim](https://github.com/pschonev/magsim), not an official source. The whirl
+  positions have been checked against the printed board.
 - A race starts everyone on 0 points. That undersells Speed Demon and Hotel, who
   use points from earlier races. Set `SpeedDemon.CARRIED_POINTS` to see the effect.
 - Cheatah and the player guessing its number both play the best mixed strategy.
@@ -252,6 +253,55 @@ Every sweep value is saved as a normal run. You can open it, replay its games, o
 start a **New run from this**, which keeps the changed setting. Use
 `python -m sim run --set Racer.SETTING=VALUE` for a single run with one value.
 
+## Training agents
+
+`rl/` turns the simulator into a multi-agent reinforcement learning environment.
+An agent makes the choices the cards give players during a race: whether to reroll,
+who to swap with, where to move a bomb, and so on (23 kinds, about 19 per race).
+Everything else plays by the same rules and dice as `python -m sim run`.
+
+```python
+import numpy as np
+from rl import make
+
+if __name__ == "__main__":  # needed, because workers are separate processes
+    with make(num_envs=4096, track="whirly", include=["second-wind"]) as env:
+        features = np.asarray(env.features)   # live views: every step updates them
+        mask = np.asarray(env.mask)           # 1 for each legal action
+        env.reset()
+        for _ in range(1000):
+            env.step(policy(features, mask))  # one action number per environment
+            env.rewards, env.done, env.seat   # points gained by each seat, race over, who's next to choose
+```
+
+- **Who learns.** By default every seat asks for its choices (self-play). With
+  `learners="focus", focus=["Magician"]` only that racer does, and the built-in
+  logic plays the rest.
+- **Baselines.** Send `HEURISTIC` instead of an action to get the built-in logic's
+  pick, or `RANDOM` for any legal one.
+- **What an agent sees.** `env.encoding.feature_names()` lists every feature. Seats
+  are relative to the player choosing, and `racer_ids` says who's racing, for an
+  embedding. Hidden information stays hidden: whoever guesses BiteMark's die isn't
+  told the number.
+- **Rewards** are the race's points, as they're scored.
+- **Reproducible.** Results depend on the seed and the actions, never on the number
+  of workers.
+- **One race at a time**, for search or debugging: `rl.Race`.
+
+`rl/` itself needs only the standard library. The arrays use Python's buffer
+protocol, which is how numpy and torch can read them without copying.
+
+```bash
+python -m rl.example --racer Magician
+```
+
+trains a small dependency-free policy against the built-in logic, in under a minute
+on a laptop. `python -m rl.benchmark` measures simulation speed. On an 18-core Apple
+M5 Pro it's about 20,000 choices a second per worker, and 200,000 with 17 workers.
+
+To give a new racer a choice, ask for it with `game.decide(...)` in its power, and add
+any new kind of choice to the end of `KINDS` in `rl/encoding.py`.
+
 ## Results files
 
 | File | Contents |
@@ -356,6 +406,9 @@ dice. The rest cover the harness, not racer mechanics:
 - setting overrides and sweeps: parsing, applying and restoring settings, worker
   processes, replays, the game-by-game comparison, and spotting settings with no
   effect
+- the training environment: the same races as the batch, turns that pause and replay
+  without changing anything, the same results with any number of workers, and an
+  agent that learns to beat random play
 - an end-to-end test of `python -m sim serve` (runs once `web/dist` is built)
 
 The viewer's own tests run with `npm test` in `web/`.

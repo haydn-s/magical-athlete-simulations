@@ -10,7 +10,7 @@ Created on Mon Jun  8 10:57:36 2026
 from dataclasses import dataclass, field
 
 
-@dataclass
+@dataclass(eq=False)  # racers are only ever equal to themselves, and that's much faster to check
 class Racer:
     name: str
     identifier: int
@@ -23,7 +23,10 @@ class Racer:
     virus_skip_main_turn: bool = False
 
     def has_power(self, power_type):
-        return any(isinstance(power, power_type) for power in self.powers)
+        for power in self.powers:
+            if isinstance(power, power_type):
+                return True
+        return False
 
     def get_power(self, power_type):
         for power in self.powers:
