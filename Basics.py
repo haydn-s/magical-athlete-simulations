@@ -186,6 +186,8 @@ class Game:
         self.next_racer_override = None
         self.extra_turns = {}  # (racer, state of the race) -> extra turns taken there
         self.finish_order = []
+        self.race_cancelled = False  # called off by Spoilsport
+        self.sliding = None  # a racer taking their main move while tripped
         self.duels_this_chain = 0
         self.max_duels_per_chain = 20
         self.bombs = {}  # position -> owner
@@ -534,7 +536,9 @@ class Game:
             self.end_turn(racer, start_position=turn_start_position)
             return
 
-        if racer.is_tripped:
+        if racer.is_tripped and not self.trip_costs_a_move(racer):
+            self.sliding = racer
+        elif racer.is_tripped:
             self.log.append(f"{racer.name} recovers from tripping and skips their main move.")
             racer.is_tripped = False
             recovered_from_trip = True
@@ -652,14 +656,15 @@ class Game:
 
             # existing move_racer logic continues...
 
+        start_position = racer.position
         move_event = MoveEvent(
             racer=racer,
             steps_remaining=steps,
             direction=direction,
-            source=source
+            source=source,
+            start_position=start_position,
         )
 
-        start_position = racer.position
         steps_are_watched = self.has_listeners(EnterSpaceEvent)
 
         safety = 100
@@ -720,6 +725,9 @@ class Game:
         if racer.finished or racer.eliminated:
             return
 
+        if source == "main":
+            self.stop_sliding(racer)
+
         if self.has_listeners(LandOnSpaceEvent):
             land_event = LandOnSpaceEvent(
                 racer=racer,
@@ -778,18 +786,23 @@ class Game:
         return False
 
     def end_turn(self, racer, start_position, recovered_from_trip=False):
+        self.stop_sliding(racer)
         end_turn_event = EndTurnEvent(
             racer=racer,
             start_position=start_position,
             end_position=racer.position,
             recovered_from_trip=recovered_from_trip,
         )
-        self.emit(end_turn_event)
+        if not self.race_cancelled:  # nobody gets to react to that
+            self.emit(end_turn_event)
 
         self.turn_number += 1
         self.advance_turn_order()
 
     def race_over(self):
+        if self.race_cancelled:
+            return True
+
         if len(self.finish_order) >= self.places_to_award:
             return True
 
@@ -901,6 +914,22 @@ class Game:
             return
 
         racer.is_tripped = True
+
+    def trip_costs_a_move(self, racer):
+        """Whether a trip holds this racer back. It makes Penguin go further."""
+        return not any(power.moves_while_tripped for power in racer.powers)
+
+    def stop_sliding(self, racer):
+        """
+        Get up after a main move taken while tripped. That's as soon as the move stops,
+        so whatever happens there (a trip space, Banana) can trip the racer again.
+        """
+        if self.sliding is not racer:
+            return
+        self.sliding = None
+        racer.is_tripped = False
+        if not racer.finished and not racer.eliminated:
+            self.log.append(f"{racer.name} gets back up.")
 
 def racer_score(game, racer):
     base = min(racer.position, game.track.length)

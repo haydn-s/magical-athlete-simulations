@@ -16,6 +16,8 @@ NO_YES = (False, True)
 
 
 class Power:
+    moves_while_tripped = False  # takes the main move that a trip would cost
+
     def __init__(self, owner):
         self.owner = owner
 
@@ -2806,6 +2808,7 @@ class WranglerPower(Power):
             if racer is not self.owner
                and not racer.is_tripped
                and racer.position > self.owner.position
+               and game.trip_costs_a_move(racer)
         ]
 
         if not candidates:
@@ -2847,11 +2850,6 @@ class PassingPower(Power):
     when the owner finishes the race.
     """
 
-    def __init__(self, owner):
-        super().__init__(owner)
-        self.current_move = None
-        self.move_start = 0
-
     def register(self, bus):
         bus.on(EnterSpaceEvent, self.watch_step, priority=50)
 
@@ -2859,11 +2857,7 @@ class PassingPower(Power):
         if self.inactive() or event.racer is not self.owner or event.cancelled:
             return
 
-        if event.move is not self.current_move:
-            self.current_move = event.move
-            self.move_start = event.old_position
-
-        if event.move.direction < 0 or event.old_position == self.move_start:
+        if event.move.direction < 0 or event.old_position == event.move.start_position:
             return
 
         passed = game.racers_at_position(event.old_position, exclude=self.owner)
@@ -3064,7 +3058,8 @@ class CriticPower(Power):
             return distance
 
         info = game.inspect_space(racer.position + distance, ignore_racer=racer)
-        return distance + info.arrow_move - self.TRIP_COST * (info.has_trip or info.has_bomb)
+        trips = (info.has_trip or info.has_bomb) and game.trip_costs_a_move(racer)
+        return distance + info.arrow_move - self.TRIP_COST * trips
 
 
 class DivaPower(Power):
@@ -3292,7 +3287,8 @@ class KingtripperPower(Power):
         )
 
     def choose_target(self, game, targets):
-        if game.would_power_activation_finish_scoocher():
+        targets = [racer for racer in targets if game.trip_costs_a_move(racer)]
+        if not targets or game.would_power_activation_finish_scoocher():
             return None
         return game.rng.choice(targets)
 
@@ -3607,6 +3603,47 @@ class PartyPooperPower(Power):
         game.move_racer(self.owner, self.STEPS, source="power")
 
 
+class PenguinPower(Power):
+    moves_while_tripped = True
+
+    def register(self, bus):
+        # Watches each step, because a racer who finishes sends no event after the move.
+        bus.on(EnterSpaceEvent, self.watch_step, priority=50)
+        bus.on(BeforeMainEvent, self.before_main, priority=-10)
+
+    def main_move_for(self, game, roll):
+        return 2 * roll if self.owner.is_tripped else roll
+
+    def watch_step(self, game, event):
+        if self.inactive() or self.owner.is_tripped or event.racer is self.owner or event.cancelled:
+            return
+
+        # Leaptoad can go from behind Penguin to ahead in one step.
+        here = self.owner.position
+        if event.move.start_position >= here or not event.old_position <= here < event.new_position:
+            return
+
+        game.trip_racer(self.owner, source="Penguin")
+        self.activate_power(
+            game,
+            event,
+            f"{event.racer.name} passes {self.owner.name}, who trips and slides."
+        )
+
+    def before_main(self, game, event):
+        if self.inactive() or event.racer is not self.owner or not self.owner.is_tripped:
+            return
+
+        game.sliding = self.owner  # also when the trip came after the roll
+        old_distance = event.distance
+        event.distance *= 2
+        self.activate_power(
+            game,
+            event,
+            f"{self.owner.name} is tripped and uses Penguin Power to double {old_distance} to {event.distance}."
+        )
+
+
 class ShowOffPower(Power):
     def register(self, bus):
         # Late, so racers that watch for a number see the first die, not the total.
@@ -3754,6 +3791,32 @@ class SpeedDemonPower(Power):
             game,
             event,
             f"{self.owner.name} uses Speed Demon Power to change {old_distance} to {event.distance}."
+        )
+
+
+class SpoilsportPower(Power):
+    LEAD = 5
+    CANCEL_POINTS = 3
+
+    def register(self, bus):
+        bus.on(StartTurnEvent, self.start_turn)
+
+    def start_turn(self, game, event):
+        if self.inactive() or event.racer is not self.owner:
+            return
+
+        others = [racer.position for racer in game.get_active_racers() if racer is not self.owner]
+        if not others or min(others) - self.owner.position < self.LEAD:
+            return
+
+        event.cancelled = True
+        game.race_cancelled = True
+        self.owner.points += self.CANCEL_POINTS
+        # Only logged: with the race off, Scoocher has nothing left to move for.
+        self.log_power(
+            game,
+            f"Everyone is {self.LEAD} or more spaces ahead, so {self.owner.name} uses Spoilsport Power "
+            f"to cancel the race and gains {self.CANCEL_POINTS} points."
         )
 
 
