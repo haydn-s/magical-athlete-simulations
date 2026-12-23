@@ -9,6 +9,7 @@ against the standard racers.
 | `Events.py` | The event bus and event types that powers hook into |
 | `Powers.py` | Every racer's power and its in-race decision logic |
 | `Racers.py` | Racer classes (one per power) |
+| `Twists.py` | The Twist cards drawn on Twisty Twirl |
 | `sim/` | Batch simulator: parallel, reproducible runs with saved results |
 | `web/` | Results viewer: a React app for browsing and comparing saved runs |
 | `rl/` | Training environment for reinforcement learning, on the same engine |
@@ -50,8 +51,9 @@ Racer names ignore case and punctuation, so `--focus mouth` finds M.O.U.T.H.
 
 ### Second Wind expansion
 
-34 of the 36 *Magical Athlete: Second Wind* racers and the Whirly World track are
-in. The racers are opt-in, so runs without them still match your earlier results:
+34 of the 36 *Magical Athlete: Second Wind* racers are in, and so are its two tracks,
+Whirly World (`whirly`) and Twisty Twirl (`twisty`). The racers are opt-in, so runs
+without them still match your earlier results:
 
 ```bash
 python -m sim run -n 50000 --track whirly --include second-wind
@@ -62,7 +64,8 @@ races them alone. In the viewer's New run form, use **Add Second Wind**.
 
 | Not in yet | Why |
 | --- | --- |
-| Twisty Twirl | plays like Mild Mile until the Twist cards are in |
+| Alchemy Lab, Curse Wands, Mirror World, Season Finale | the four hardest Twist cards, still to come |
+| Swap Meet | a Twist card about a player's other racers |
 | Re-Runner, Switcharoo | only matter across several races or players |
 
 Things to know when reading results:
@@ -101,6 +104,23 @@ Things to know when reading results:
 - About 1 race in 6,000 with the expansion still stalls, because nobody next to
   Stunner can move (with Gunk and The Hose, say), or because the only racer left has
   Hare's power, which never moves alone in the lead. They're reported as stalled.
+
+On Twisty Twirl, the first move from space 13 to 14 draws one of 8 Twist cards. The
+layout comes from magsim and hasn't been checked against a printed board. Where the
+cards leave room, the simulator plays them like this:
+
+- The card comes after the move stops and before any racer's power reacts to it. A
+  racer who finishes in that same move leaves the card for the next one across.
+- Racers a card moves or warps together don't count as stopping on a space together.
+- **Conveyor Belt:** the +3 goes on after a roll is multiplied, and also on moves that
+  replace the roll, such as Legs's 5.
+- **Scrying Pool:** what counts is the distance after powers, even if the finish is
+  closer. Racers with a choice play around it.
+- **Randomness Ceased:** Stunner still makes a roll a 1. Party Pooper complains once
+  about a 6, which then stands.
+- **Bonkbugs and Piñata chips** work on racers who move there, not on ones who warp.
+- About 1 race in 500 with the expansion's racers ends in a deadlock, mostly because
+  Randomness Ceased repeats the same lap forever. The places left score nothing.
 
 ### Investigating one game
 
@@ -389,6 +409,8 @@ viewer's New run form and on its **Tracks** page:
   (`move`, negative to go back), or a whirl (`warp`, the space it leads to). It
   can combine these, except an arrow with a whirl. A whirl works one way; for a
   two-way whirl, give both spaces a `warp`.
+- `"twist": {"after": 13}` next to `spaces` adds a twist. To pick its deck, add
+  `"cards": ["time-imp", "pinata"]`; the names are at the end of `Twists.py`.
 - Lengths from 10 to 200 work. Arrows can't point off the track.
 - Mistakes get a plain explanation, in `python -m sim list` and on the Tracks
   page. Files are re-read when they change, so edit and reload.
@@ -416,7 +438,8 @@ python -m unittest discover tests
 ```
 
 `tests/test_second_wind.py` checks each Second Wind racer's rules with scripted
-dice. The rest cover the harness, not racer mechanics:
+dice, and `tests/test_twists.py` does the same for the Twist cards. The rest cover
+the harness, not racer mechanics:
 
 - determinism across seeds, worker counts and hash seeds
 - focus and variant lineups

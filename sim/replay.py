@@ -9,10 +9,11 @@ and listens for StartTurnEvent to know whose turn it is.
 """
 from Events import StartTurnEvent
 from Powers import CrossingGuardPower
+from Twists import CARDS
 
 from sim import settings
 from sim.runner import lineup_for, setup_game
-from sim.tracks import track_to_json
+from sim.tracks import spaces_to_json, track_to_json
 
 # Stop scanning for matching games after this many, so a filter that matches
 # nothing (a racer who isn't in the run) still answers quickly.
@@ -42,9 +43,11 @@ class _RecordingLog(list):
 class Recorder:
     def __init__(self, game):
         self.game = game
+        self.track = game.track
         self.actor = None
         self.frames = []
-        game.event_bus.on(StartTurnEvent, self._start_turn, priority=-1000)
+        # Not a power, so Null must never switch it off: always=True.
+        game.event_bus.on(StartTurnEvent, self._start_turn, priority=-1000, always=True)
         game.log = _RecordingLog(self)
 
     def _start_turn(self, game, event):
@@ -53,13 +56,18 @@ class Recorder:
     def state(self):
         game = self.game
         seat_of = {id(r): i for i, r in enumerate(game.racers)}
-        return {
+        state = {
             "positions": [r.position for r in game.racers],
             "status": [racer_status(r) for r in game.racers],
             "points": [r.points for r in game.racers],
             "finish_order": [seat_of[id(r)] for r in game.finish_order],
             "bombs": sorted(game.bombs),
         }
+        if game.twist is not None:
+            state["twists"] = [CARDS[card].name for card in game.twist.drawn]
+            if game.track is not self.track:  # a card changed the board
+                state["spaces"] = spaces_to_json(game.track)
+        return state
 
     def snapshot(self, text):
         self.frames.append({"text": text, "turn": self.game.turn_number, "actor": self.actor, **self.state()})

@@ -167,6 +167,8 @@ export interface TrackInfo {
   name: string;
   length: number;
   spaces: TrackSpace[];
+  /** The first move past this space draws one of these Twist cards. Only on tracks with a twist. */
+  twist?: { after: number; cards: string[] };
 }
 
 /** The board at one moment; racer arrays are indexed by seat - 1. */
@@ -176,6 +178,10 @@ export interface ReplayState {
   points: number[];
   finish_order: number[];
   bombs: number[];
+  /** Twist cards drawn so far, on a track with a twist. */
+  twists?: string[];
+  /** Every marked space, once a Twist card has changed the board. */
+  spaces?: TrackSpace[];
 }
 
 export interface ReplayFrame extends ReplayState {

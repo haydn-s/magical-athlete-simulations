@@ -408,7 +408,8 @@ def cmd_list(args):
     found, errors = tracks.scan()
     print("\nTracks (tracks/*.json):")
     for key, track in found.items():
-        print(f"  {key:12s} {track.name} ({track.length} spaces, {len(track.spaces)} marked)")
+        twist = f", a twist after space {track.twist.after}" if track.twist else ""
+        print(f"  {key:12s} {track.name} ({track.length} spaces, {len(track.spaces)} marked{twist})")
     for key, message in errors.items():
         print(f"  {key:12s} NOT RACEABLE: {message}")
 

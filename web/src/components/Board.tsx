@@ -1,6 +1,6 @@
 import { memo } from "react";
-import { TOKEN_R, initials, placeTokens, type BoardLayout } from "../lib/board";
-import type { ReplayState, TrackInfo } from "../types";
+import { TOKEN_R, initials, placeTokens, twistMark, type BoardLayout } from "../lib/board";
+import type { ReplayState, TrackInfo, TrackSpace } from "../types";
 
 /** Seat colors: the eight categorical slots in order, then gray (initials still identify them). */
 export function seatColor(seat: number): string {
@@ -46,7 +46,7 @@ export function Board({
       role="img"
       aria-label={`${track.name} board. The standings list gives every racer's position as text.`}
     >
-      <Spaces layout={layout} track={track} crosswalk={crosswalk} />
+      <Spaces layout={layout} track={track} spaces={state.spaces ?? track.spaces} crosswalk={crosswalk} />
 
       {state.bombs.map((position) => {
         const cell = layout.cell(position);
@@ -83,17 +83,19 @@ export function Board({
   );
 }
 
-// The track itself never changes during a replay, so it renders once.
+// The track renders once per replay, unless a Twist card changes it.
 const Spaces = memo(function Spaces({
   layout,
   track,
+  spaces,
   crosswalk,
 }: {
   layout: BoardLayout;
   track: TrackInfo;
+  spaces: TrackSpace[];
   crosswalk: number | null;
 }) {
-  const effects = new Map(track.spaces.map((s) => [s.position, s]));
+  const effects = new Map(spaces.map((s) => [s.position, s]));
   const cells = [];
   for (let p = 1; p <= layout.length; p++) {
     const box = layout.cell(p);
@@ -137,6 +139,8 @@ const Spaces = memo(function Spaces({
     );
   }
 
+  const twist = track.twist && twistMark(layout, track.twist.after);
+
   return (
     <g>
       <polyline className="route" points={layout.route.map(([x, y]) => `${x},${y}`).join(" ")} />
@@ -152,6 +156,15 @@ const Spaces = memo(function Spaces({
         );
       })}
       {cells}
+      {twist && track.twist && (
+        <g className="twist" transform={`translate(${twist.x},${twist.y})`}>
+          <title>{`Twist: the first racer to go from ${track.twist.after} to ${track.twist.after + 1} draws a card`}</title>
+          <circle r={9} />
+          <text dy="0.35em" textAnchor="middle">
+            ?
+          </text>
+        </g>
+      )}
     </g>
   );
 });

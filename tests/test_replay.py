@@ -38,6 +38,19 @@ class RecordGameTest(unittest.TestCase):
                 )
                 self.assertEqual(replay["turns"], record["turns"])
 
+    def test_every_racer_can_be_replayed(self):
+        # Null once broke the replays of its races, which the batch had no trouble with.
+        seen = set()
+        for track in ("wild", "whirly", "twisty"):
+            config = config_for(track=track, include=["second-wind"])
+            for index in range(120):
+                replay, record = record_game(config, index), play_game(config, index)
+                self.assertIsNone(replay["error"])
+                self.assertEqual({r["seat"] + 1: r["points"] for r in replay["results"]},
+                                 {r["seat"]: r["points"] for r in record["racers"]})
+                seen.update(r["name"] for r in replay["racers"])
+        self.assertEqual(seen, {entry.name for entry in config.pool})
+
     def test_one_frame_per_log_line(self):
         config = config_for(focus=["MadBomber", "CrossingGuard"])
         replay = record_game(config, 3)

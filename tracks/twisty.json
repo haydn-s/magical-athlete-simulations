@@ -1,0 +1,6 @@
+{
+  "name": "Twisty Twirl",
+  "description": "From the Second Wind expansion. No marked spaces, but the first racer to go from space 13 to 14 draws a Twist card that changes the race. The layout and the twist's place come from the fan project magsim (github.com/pschonev/magsim).",
+  "length": 30,
+  "twist": {"after": 13}
+}

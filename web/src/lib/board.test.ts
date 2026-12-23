@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Replay, ReplayFrame, ReplayState } from "../types";
-import { CELL, GAP, PER_ROW, SIDE, TOKEN_R, boardLayout, cluster, initials, placeTokens } from "./board";
+import { CELL, GAP, PER_ROW, SIDE, TOKEN_R, boardLayout, cluster, initials, placeTokens, twistMark } from "./board";
 import { describeRacer, nextTurn, previousTurn, stateAt, stepCount, turnStarts } from "./replay";
 
 describe("boardLayout", () => {
@@ -33,6 +33,12 @@ describe("boardLayout", () => {
     const even = boardLayout(PER_ROW * 2); // ends at the left edge
     expect(even.finish.x).toBeLessThan(even.cell(20).x);
     expect(even.finish.y).toBe(even.cell(20).y);
+  });
+
+  it("puts the twist halfway between its two spaces, also where the track turns", () => {
+    const [a, b] = [layout.cell(13), layout.cell(14)];
+    expect(twistMark(layout, 13)).toEqual({ x: (a.x + b.x + CELL) / 2, y: a.y + CELL / 2 });
+    expect(twistMark(layout, 10).x).toBe(layout.cell(10).x + CELL / 2);
   });
 });
 

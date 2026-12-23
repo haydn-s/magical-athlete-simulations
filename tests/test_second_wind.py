@@ -576,7 +576,7 @@ class DiceRacersTest(unittest.TestCase):
         for rival, highest in (("Stunner", 1), ("PartyPooper", 5), ("Powerless", 6)):
             with self.subTest(rival=rival):
                 game, racers = race(["Genius", rival], [5, 5])
-                self.assertEqual(game.highest_roll(racers[0]), highest)
+                self.assertEqual(max(game.possible_rolls(racers[0])), highest)
         game, racers = race(["Genius", "Stunner"], [5, 5], [1])  # guesses 1, and that's what it is
         game.take_turn()
         self.assertIs(game.current_racer(), racers[0])

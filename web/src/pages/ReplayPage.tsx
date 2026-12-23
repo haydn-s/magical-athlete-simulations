@@ -181,7 +181,14 @@ function ReplayView({ runId, title, total, replay }: { runId: string; title: str
             </div>
           </Card>
 
-          <Card title="Standings" note="Where every racer is at this point in the game.">
+          <Card
+            title="Standings"
+            note={
+              state.twists?.length
+                ? `Twist cards in play: ${state.twists.join(", ")}.`
+                : "Where every racer is at this point in the game."
+            }
+          >
             <ol className="standings">
               {replay.racers.map((racer, seat) => (
                 <li key={seat} className={actor === seat ? "is-actor" : undefined}>

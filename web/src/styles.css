@@ -1149,6 +1149,14 @@ a.button.primary {
   fill: var(--text-secondary);
   stroke: none;
 }
+.board .twist circle {
+  fill: var(--series-5);
+}
+.board .twist text {
+  fill: var(--surface-1);
+  font-size: 12px;
+  font-weight: 700;
+}
 .board .bomb circle {
   fill: var(--text-primary);
 }

@@ -72,6 +72,13 @@ export function boardLayout(length: number): BoardLayout {
   };
 }
 
+/** Where the twist goes: on the line between the space before it and the next one. */
+export function twistMark(layout: BoardLayout, after: number): { x: number; y: number } {
+  const [x1, y1] = center(layout.cell(after));
+  const [x2, y2] = center(layout.cell(after + 1));
+  return { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
+}
+
 export interface Cluster {
   points: [number, number][];
   /** Token scale (at most 1) so tokens sharing the box don't overlap. */

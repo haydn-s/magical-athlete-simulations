@@ -8,7 +8,7 @@ Created on Sun Jun  7 22:15:14 2026
 
 from Racers import *
 from Powers import *
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import random
 
 DANGER_POWER_TYPES = (
@@ -25,6 +25,7 @@ class TrackSpace:
     move: int = 0   # +3 arrow, -2 arrow, etc.
     points: int = 0
     warp: int | None = None  # whirl: the space at its other end
+    once: bool = False  # the points are a chip, gone once somebody takes it
 
 @dataclass
 class SpaceInfo:
@@ -76,6 +77,7 @@ class Track:
     name: str = "Unnamed"
     length: int = 30
     spaces: dict[int, TrackSpace] = field(default_factory=dict)
+    twist: object = None  # a Twists.Twist, on a track that has one
 
     # The standard board is a loop with corners on 12 and 15 of its 30 spaces.
     # Other lengths put them at the same fractions of the track.
@@ -92,7 +94,8 @@ class Track:
         Apply the space a racer stopped on. Returns the space a whirl took them
         from, or None if they didn't end up in one.
         """
-        effect = self.spaces.get(racer.position)
+        position = racer.position
+        effect = self.spaces.get(position)
 
         if effect is None:
             return
@@ -125,6 +128,8 @@ class Track:
             game.log.append(
                 f"{racer.name} gains {effect.points} point chip from space {racer.position}."
             )
+            if effect.once:
+                game.track = game.track.with_spaces({position: replace(effect, points=0, once=False)})
 
         # A warp, not a move: nobody is passed, and the far end doesn't send them back.
         if effect.warp is not None:
@@ -138,6 +143,11 @@ class Track:
 
     def has_finished(self, position: int) -> bool:
         return position >= self.length
+
+    def with_spaces(self, changes):
+        """A copy with some spaces changed. Races share their track, so they never change it."""
+        spaces = {**self.spaces, **changes}
+        return replace(self, spaces={p: spaces[p] for p in sorted(spaces) if spaces[p] != TrackSpace()})
 
 
 class NoLog(list):
@@ -193,6 +203,7 @@ class Game:
         self.bombs = {}  # position -> owner
         self.deck = deck  # roster entries a racer card can be drawn from; see draw_racer()
         self.drawn = ()  # names of the ones drawn so far
+        self.twist = track.twist  # and what its cards have done; replaced, never changed
 
     def holders(self, power_type):
         """
@@ -320,8 +331,11 @@ class Game:
         power = power_to_ask(self, racer, "should_use_dicemonger_reroll")
 
         def should_reroll():
-            if self.highest_roll(racer) == 1:
-                return False  # it can only come up 1 again
+            rolls = self.possible_rolls(racer)
+            if len(rolls) == 1:
+                return False  # it can only come up the same again
+            if any(self.is_deadly_roll(racer, number) for number in rolls):
+                return self.is_deadly_roll(racer, roll)
             if power is None:
                 return roll <= 3
             return power.should_use_dicemonger_reroll(self, roll)
@@ -445,11 +459,10 @@ class Game:
 
         # Asked afresh for each power, as the one before may have moved somebody.
         for _, callback, always in listeners:
-            power = callback.__self__
-            if always or not self.powers_are_off(power.owner):
+            if always or not self.powers_are_off(callback.__self__.owner):
                 callback(self, event)
             else:
-                power.forget()
+                callback.__self__.forget()
         return event
     
     def active_holders(self, power_type):
@@ -470,14 +483,16 @@ class Game:
                 power.stop_traffic(self, roller)
                 return 1
 
-        value = self.rng.randint(1, 6)
+        fixed = None if self.twist is None else self.fixed_roll(roller)
+        value = self.rng.randint(1, 6) if fixed is None else fixed
 
         if value == 6:
             poopers = self.active_holders(PartyPooperPower)
             if poopers:
                 for pooper in poopers:
                     pooper.get_power(PartyPooperPower).complain(self, roller)
-                return self.roll_die(roller)
+                if fixed is None:  # else it would be a 6 forever, so once is enough
+                    return self.roll_die(roller)
 
         return value
 
@@ -487,11 +502,31 @@ class Game:
             for stunner in self.active_holders(StunnerPower)
         )
 
-    def highest_roll(self, roller):
-        """The most this racer's die can come up with right now."""
+    def fixed_roll(self, roller):
+        """What this racer's die always shows since the Randomness Ceased card, or None."""
+        if self.twist is None or self.twist.rolls is None:
+            return None
+        return self.twist.rolls.get(roller)
+
+    def possible_rolls(self, roller):
+        """The numbers this racer's die can come up with right now."""
         if self.is_stunned(roller):
-            return 1
-        return 5 if self.active_holders(PartyPooperPower) else 6
+            return range(1, 2)
+        fixed = self.fixed_roll(roller)
+        if fixed is not None:
+            return range(fixed, fixed + 1)
+        return range(1, 6 if self.active_holders(PartyPooperPower) else 7)
+
+    def is_deadly(self, distance):
+        """Whether the Scrying Pool would eliminate a racer for this main move, before the Conveyor Belt's bonus."""
+        return self.twist is not None and self.twist.eliminates(abs(distance) + self.twist.bonus)
+
+    def is_deadly_roll(self, racer, roll):
+        """The same for a roll, as far as anyone can tell before powers change the distance."""
+        if self.twist is None or self.twist.deadly_distance is None:
+            return False
+        power = power_to_ask(self, racer, "main_move_for")
+        return self.is_deadly(power.main_move_for(self, roll) if power else roll)
 
     def roll_main_move(self, roll_event):
         """Roll, or reroll, for a main move. Fills in the event's value and dice."""
@@ -592,6 +627,8 @@ class Game:
         if before_roll_event.cancelled:
             if before_roll_event.forced_main_distance is not None:
                 distance = before_roll_event.forced_main_distance
+                if distance and self.twist is not None:
+                    distance += self.twist.bonus
                 self.log.append(f"{racer.name} will move {distance} steps.")
                 self.move_racer(racer, distance, source="main")
             self.end_turn(
@@ -654,8 +691,11 @@ class Game:
         if self.race_over():
             return
 
-    def move_racer(self, racer, steps, source="main"):
-        """Move a racer. Returns the space a whirl took them from, if they ended in one."""
+    def move_racer(self, racer, steps, source="main", together=()):
+        """
+        Move a racer. Returns the space a whirl took them from, if they ended in one.
+        `together` names all the racers a card moves at the same time.
+        """
         if steps == 0:
             return
 
@@ -674,6 +714,11 @@ class Game:
 
             # existing move_racer logic continues...
 
+        if source == "main" and self.twist is not None and self.twist.eliminates(steps):
+            racer.eliminated = True
+            self.log.append(f"{racer.name} would move {steps}, so the Scrying Pool eliminates them.")
+            return
+
         start_position = racer.position
         move_event = MoveEvent(
             racer=racer,
@@ -681,6 +726,8 @@ class Game:
             direction=direction,
             source=source,
             start_position=start_position,
+            together=together,
+            twist=self.twist,
         )
 
         steps_are_watched = self.has_listeners(EnterSpaceEvent)
@@ -746,7 +793,17 @@ class Game:
         if source == "main":
             self.stop_sliding(racer)
 
-        if self.has_listeners(LandOnSpaceEvent):
+        twist = self.twist
+        if twist is not None and not twist.drawn and start_position <= twist.after < racer.position:
+            stopped_on = racer.position
+            twist.draw(self, move_event)
+            if racer.finished or racer.eliminated:
+                return
+            taken_away = racer.position != stopped_on
+        else:
+            taken_away = False
+
+        if self.has_listeners(LandOnSpaceEvent) and not taken_away:
             land_event = LandOnSpaceEvent(
                 racer=racer,
                 position=racer.position
@@ -756,7 +813,8 @@ class Game:
             if land_event.cancelled:
                 return
 
-        whirl_from = self.track.resolve_space(self, racer)
+        # A card that took them off their space counts as a whirl: they ran no further.
+        whirl_from = stopped_on if taken_away else self.track.resolve_space(self, racer)
 
         # Now powers react
 
@@ -784,6 +842,7 @@ class Game:
                 end_position=end_position,
                 distance=actual_distance,
                 walked_to=walked_to,
+                move=move_event,
             )
             self.emit(after_main_event)
 
