@@ -44,7 +44,8 @@ class Recorder:
         self.game = game
         self.actor = None
         self.frames = []
-        game.event_bus.on(StartTurnEvent, self._start_turn, priority=-1000)
+        # Not a power, so Null must never switch it off: always=True.
+        game.event_bus.on(StartTurnEvent, self._start_turn, priority=-1000, always=True)
         game.log = _RecordingLog(self)
 
     def _start_turn(self, game, event):

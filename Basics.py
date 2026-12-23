@@ -445,11 +445,10 @@ class Game:
 
         # Asked afresh for each power, as the one before may have moved somebody.
         for _, callback, always in listeners:
-            power = callback.__self__
-            if always or not self.powers_are_off(power.owner):
+            if always or not self.powers_are_off(callback.__self__.owner):
                 callback(self, event)
             else:
-                power.forget()
+                callback.__self__.forget()
         return event
     
     def active_holders(self, power_type):
