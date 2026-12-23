@@ -17,6 +17,7 @@ Actions, for P racers per race:
 from array import array
 
 from Powers import CrossingGuardPower
+from Twists import CARDS
 
 # Sent instead of an action number, to have the simulator pick for this player.
 HEURISTIC = -1  # what the built-in racer logic would do
@@ -55,15 +56,20 @@ class Encoding:
         self.racer_start = len(GLOBAL_FEATURES) + DIE_FACES + len(KINDS)
         self.track_start = self.racer_start + players * len(RACER_FEATURES)
         self.num_features = self.track_start + LOOKAHEAD * len(SPACE_FEATURES)
+        # Only a track with a twist has these, so agents for the others see what they always did:
+        # which cards are drawn, then what each racer's die always shows (Randomness Ceased).
+        self.cards = track.twist.cards if track.twist else ()
+        if self.cards:
+            self.num_features += len(self.cards) + players
 
         self._faces = [[float(face == value) for face in range(1, DIE_FACES + 1)] for value in range(DIE_FACES + 1)]
         self._kinds = [[float(i == k) for i in range(len(KINDS))] for k in range(len(KINDS))]
-        self._ahead = [self._spaces_ahead(position) for position in range(track.length + 1)]
+        self._ahead = [self._spaces_ahead(track, position) for position in range(track.length + 1)]
 
-    def _spaces_ahead(self, position):
+    def _spaces_ahead(self, track, position):
         features = []
         for space in range(position + 1, position + 1 + LOOKAHEAD):
-            effect = self.track.spaces.get(space)
+            effect = track.spaces.get(space)
             if effect is None:
                 features += (0.0, 0.0, 0.0, 0.0, 0.0)
             else:
@@ -76,6 +82,9 @@ class Encoding:
         names += [f"choice: {kind}" for kind in KINDS]
         names += [f"racer +{offset}: {name}" for offset in range(self.players) for name in RACER_FEATURES]
         names += [f"space +{ahead}: {name}" for ahead in range(1, LOOKAHEAD + 1) for name in SPACE_FEATURES]
+        if self.cards:
+            names += [f"twist: {CARDS[card].name}" for card in self.cards]
+            names += [f"racer +{offset}: always rolls / {DIE_FACES}" for offset in range(self.players)]
         return names
 
     def actions(self, game, seat, kind, options):
@@ -145,7 +154,8 @@ class Encoding:
         features += self._faces[value if 0 < value <= DIE_FACES else 0]
         features += self._kinds[KIND_INDEX[kind]]
         features += seats
-        features += self._ahead[position]
+        # A Twist card can change the track during the race.
+        features += self._ahead[position] if game.track is self.track else self._spaces_ahead(game.track, position)
 
         width = len(SPACE_FEATURES)
         for bomb in game.bombs:
@@ -155,6 +165,10 @@ class Encoding:
             crosswalk = guard.get_power(CrossingGuardPower).crosswalk_position
             if crosswalk is not None and 0 < crosswalk - position <= LOOKAHEAD:
                 features[self.track_start + (crosswalk - position - 1) * width + 4] = 1.0
+
+        if self.cards:
+            features += [card in game.twist.drawn for card in self.cards]
+            features += [(game.fixed_roll(racer) or 0) / DIE_FACES for racer in racers]
 
         # A racer who gained a power shows as the racer it came from.
         shown = [racer.identifier if racer.power_from is None else racer.power_from for racer in racers]

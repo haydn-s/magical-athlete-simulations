@@ -102,7 +102,8 @@ function NewRunForm({
             <select value={form.track} onChange={(e) => update({ track: e.target.value })}>
               {roster.tracks.map((t) => (
                 <option key={t.key} value={t.key}>
-                  {t.name} ({t.length} spaces, {t.spaces.length ? `${t.spaces.length} marked` : "none marked"})
+                  {t.name} ({t.length} spaces, {t.spaces.length ? `${t.spaces.length} marked` : "none marked"}
+                  {t.twist ? ", a twist" : ""})
                 </option>
               ))}
             </select>

@@ -159,6 +159,8 @@ class BabaYagaPower(Power):
         if event.racer is baba:
             # Baba stopped on someone else's space
             for other in game.racers_at_position(baba.position, exclude=baba):
+                if event.arrived_with(game, other):
+                    continue
                 game.trip_racer(other, source="Baba Yaga")
                 #other.is_tripped = True
                 self.activate_power(
@@ -168,7 +170,8 @@ class BabaYagaPower(Power):
                 )
         else:
             # Someone else stopped on Baba's space
-            if event.racer.position == baba.position and not baba.finished and not baba.eliminated :
+            if (event.racer.position == baba.position and not baba.finished and not baba.eliminated
+                    and not event.arrived_with(game, baba)):
                 game.trip_racer(event.racer, source="Baba Yaga")
                 #event.racer.is_tripped = True
                 self.activate_power(
@@ -187,9 +190,7 @@ class BananaPower(Power):
         if event.racer.identifier == self.owner.identifier:
             return
 
-        banana_position = self.owner.position
-
-        if event.passed(banana_position):
+        if event.passed(game, self.owner):
             game.trip_racer(event.racer, source="Banana")
             #event.racer.is_tripped = True
             self.activate_power(
@@ -219,7 +220,7 @@ class BlackHolePower(Power):
                 return
 
             for other in game.racers:
-                if other is black_hole or other.finished or other.eliminated:
+                if other is black_hole or other.finished or other.eliminated or event.arrived_with(game, other):
                     continue
 
                 if other.is_tripped and other.position == event.start_position:
@@ -237,7 +238,7 @@ class BlackHolePower(Power):
         # Case 2: Another racer ended movement near Black Hole.
         mover = event.racer
 
-        if mover.finished or mover.eliminated:
+        if mover.finished or mover.eliminated or event.arrived_with(game, black_hole):
             return
 
         if abs(mover.position - black_hole.position) > 1:
@@ -308,7 +309,7 @@ class CentaurPower(Power):
             if other is self.owner or other.finished or other.eliminated:
                 continue
 
-            if event.passed(other.position):
+            if event.passed(game, other):
                 old_position = other.position
                 other.position = max(0, other.position - 2)
 
@@ -597,8 +598,12 @@ class DaredevilPower(Power):
 
         spaces_left = game.track.length - projected_position
 
-        if game.highest_roll(self.owner) == 1:
-            return spaces_left == 1  # another 1 always trips, so only to finish
+        rolls = game.possible_rolls(self.owner)
+        if any(game.is_deadly(current_total + roll) for roll in rolls):
+            return False
+        if len(rolls) == 1:
+            # The same again always trips, so only to finish.
+            return spaces_left == rolls[0] or 0 < spaces_left < rolls[0] and not game.stickler_against(self.owner)
 
         if game.exact_finish_required_for(self.owner):
             return 1 <= spaces_left <= 6 and previous_roll < spaces_left
@@ -1070,7 +1075,8 @@ class GeniusPower(Power):
         if event.racer is not self.owner:
             return
 
-        self.prediction = game.rng.randint(1, game.highest_roll(self.owner))
+        rolls = game.possible_rolls(self.owner)
+        self.prediction = rolls[game.rng.randint(1, len(rolls)) - 1]
 
         game.log.append(
             f"{self.owner.name} predicts they will roll {self.prediction}."
@@ -1199,7 +1205,7 @@ class HugeBabyPower(Power):
 
         # Case 1: another racer stopped on Huge Baby
         if event.racer is not baby:
-            if event.racer.position == baby.position:
+            if event.racer.position == baby.position and not event.arrived_with(game, baby):
                 old_position = event.racer.position
                 event.racer.position = max(0, baby.position - 1)
 
@@ -1212,7 +1218,7 @@ class HugeBabyPower(Power):
 
         # Case 2: Huge Baby stopped on other racers
         for other in game.racers:
-            if other is baby or other.finished or other.eliminated:
+            if other is baby or other.finished or other.eliminated or event.arrived_with(game, other):
                 continue
 
             if other.position == baby.position:
@@ -1379,7 +1385,7 @@ class LegsPower(Power):
         )
 
     def should_use_legs(self, game):
-        if game.would_overshoot_with_stickler(self.owner, 5):
+        if game.would_overshoot_with_stickler(self.owner, 5) or game.is_deadly(5):
             return False
 
         finish = game.track.length
@@ -1626,6 +1632,11 @@ class MagicianPower(Power):
         )
 
     def should_reroll(self, game, current_roll, rerolls_used):
+        if game.is_deadly(current_roll):
+            return True
+        if rerolls_used and game.is_deadly(6):
+            return False  # nothing could undo a 6 now
+
         spaces_left = game.track.length - self.owner.position
 
         # If this roll finishes, keep it.
@@ -1669,6 +1680,7 @@ class MOUTHPower(Power):
             if racer is not self.owner
                and not racer.finished
                and not racer.eliminated
+               and not event.arrived_with(game, racer)
                and racer.position == self.owner.position
         ]
 
@@ -1942,7 +1954,7 @@ class RocketScientistPower(Power):
     def should_use_power(self, game, roll):
         finish = game.track.length
 
-        if game.would_overshoot_with_stickler(self.owner, 2 * roll):
+        if game.would_overshoot_with_stickler(self.owner, 2 * roll) or game.is_deadly(2 * roll):
             return
 
         landing_position = self.owner.position + 2 * roll
@@ -1973,10 +1985,10 @@ class RomanticPower(Power):
         if self.owner.finished or self.owner.eliminated:
             return
 
-        racers_on_space = game.racers_at_position(
-            event.racer.position,
-            exclude=event.racer
-        )
+        racers_on_space = [
+            racer for racer in game.racers_at_position(event.racer.position, exclude=event.racer)
+            if not event.arrived_with(game, racer)
+        ]
 
         if len(racers_on_space) != 1:
             return
@@ -2288,7 +2300,7 @@ class SuckerfishPower(Power):
         if self.inactive():
             return
 
-        if event.racer is self.owner:
+        if event.racer is self.owner or event.arrived_with(game, self.owner):
             return
 
         # Suckerfish must have started on the mover's space.
@@ -2476,6 +2488,9 @@ class TrackerPower(Power):
         )
 
     def should_use_tracker(self, game, distance):
+        if game.is_deadly(distance):
+            return False
+
         if game.would_power_activation_finish_scoocher():
             return False
 
@@ -3037,7 +3052,12 @@ class CheatahPower(Power):
         spaces_left = game.track.length - self.owner.position
         if game.exact_finish_required_for(self.owner):
             return [spaces_left] if spaces_left <= 6 else []
-        return list(range(max(1, spaces_left), 7))
+        return [number for number in range(max(1, spaces_left), 7) if not game.is_deadly(number)]
+
+    def bluffs(self, game):
+        """The numbers worth hiding, without any the Scrying Pool makes deadly."""
+        safe = [number for number in range(1, 7) if not game.is_deadly(number)]
+        return [number for number in self.BLUFFS if number in safe] or safe
 
     # When several numbers win, each is worth the same, so both sides pick evenly.
 
@@ -3045,14 +3065,16 @@ class CheatahPower(Power):
         winners = self.winning_numbers(game)
         if len(winners) > 1:
             return game.rng.choice(winners)
-        return game.rng.choices(self.BLUFFS, weights=[1 / n for n in self.BLUFFS])[0]
+        bluffs = self.bluffs(game)
+        return game.rng.choices(bluffs, weights=[1 / n for n in bluffs])[0]
 
     def guess_number(self, game):
         winners = self.winning_numbers(game)
         if len(winners) > 1:
             return game.rng.choice(winners)
-        value = (len(self.BLUFFS) - 1) / sum(1 / n for n in self.BLUFFS)
-        return game.rng.choices(self.BLUFFS, weights=[1 - value / n for n in self.BLUFFS])[0]
+        bluffs = self.bluffs(game)
+        value = (len(bluffs) - 1) / sum(1 / n for n in bluffs)
+        return game.rng.choices(bluffs, weights=[1 - value / n for n in bluffs])[0]
 
 
 class CriticPower(Power):
@@ -3080,7 +3102,7 @@ class CriticPower(Power):
     def should_criticize(self, game, event):
         """Whether the roll is better for its racer than a new one would be on average."""
         racer = event.racer
-        faces = range(1, game.highest_roll(racer) + 1)
+        faces = game.possible_rolls(racer)
         average = sum(self.worth(game, racer, face, (face,)) for face in faces) / len(faces)
         worth = self.worth(game, racer, event.value, event.dice)
         if worth <= average:
@@ -3093,6 +3115,8 @@ class CriticPower(Power):
         distance = power.main_move_for(game, roll) if power else roll
         if game.is_sabotaged(racer, dice):
             distance = -distance
+        if game.is_deadly(distance):
+            return -game.track.length
 
         spaces_left = game.track.length - racer.position
         if distance >= spaces_left:
@@ -3220,7 +3244,7 @@ class HogKnightPower(Power):
             return
         if thief.finished or thief.eliminated or event.start_position == event.end_position:
             return
-        if thief.position != self.rider.position:
+        if thief.position != self.rider.position or event.arrived_with(game, self.rider):
             return
 
         previous = self.rider
@@ -3273,6 +3297,8 @@ class HotelPower(Power):
         if self.inactive() or guest is self.owner or guest.finished or guest.eliminated:
             return
         if guest.position != self.owner.position or event.start_position == event.end_position:
+            return
+        if event.arrived_with(game, self.owner):
             return
 
         if guest.points > 0:
@@ -3553,6 +3579,8 @@ class MolePower(Power):
     def should_tunnel(self, game):
         if game.would_overshoot_with_stickler(self.owner, self.TUNNEL_DISTANCE):
             return False
+        if game.is_deadly(self.TUNNEL_DISTANCE):
+            return False
         if self.owner.position + self.TUNNEL_DISTANCE >= game.track.length:
             return True
         if game.would_power_activation_finish_scoocher():
@@ -3578,6 +3606,7 @@ class MrDiceGuyPower(Power):
         self.activate_power(game, event, f"{self.owner.name} uses Mr. Dice Guy Power, throws {thrown} and {outcome}.")
 
     def pick(self, game, pairs, dice):
+        pairs = [number for number in pairs if not game.is_deadly(number)] or pairs
         if game.is_sabotaged(self.owner, dice):
             return pairs[0]  # going backward, whichever it is
 
@@ -3811,6 +3840,8 @@ class ShowOffPower(Power):
     def should_roll_again(self, game, highest, total):
         spaces_left = game.track.length - self.owner.position
         exact = game.exact_finish_required_for(self.owner)
+        if game.is_deadly(total):
+            return True  # losing the move is the only way out
         if total == spaces_left or (total > spaces_left and not exact):
             return False
         if game.would_power_activation_finish_scoocher():
@@ -3818,10 +3849,10 @@ class ShowOffPower(Power):
 
         # Roll on while the average result, counting a miss as no move, beats stopping.
         def worth(distance):
-            return 0 if exact and distance > spaces_left else distance
+            return 0 if game.is_deadly(distance) or exact and distance > spaces_left else distance
 
-        faces = game.highest_roll(self.owner)
-        average = sum(worth(total + roll) for roll in range(highest + 1, faces + 1)) / faces
+        faces = game.possible_rolls(self.owner)
+        average = sum(worth(total + roll) for roll in faces if roll > highest) / len(faces)
         return average > worth(total)
 
 

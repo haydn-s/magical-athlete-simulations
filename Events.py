@@ -96,20 +96,37 @@ class BeforeMainEvent(Event):
     cancelled: bool = False
     dice: tuple = ()  # the dice rolled for this move
 
+class MovedEvent(Event):
+    """Base for events about a move that has just stopped."""
+
+    def warped_from(self, game):
+        """Racer -> where they stood, if a Twist card has warped them since this move began."""
+        if self.move is None or self.move.twist is game.twist or self.move.twist.warped_from:
+            return {}
+        return game.twist.warped_from
+
+    def passed(self, game, other):
+        """Whether the racer ran past another one. A whirl isn't running past anyone."""
+        reached = self.end_position if self.walked_to is None else self.walked_to
+        return self.start_position < self.warped_from(game).get(other, other.position) < reached
+
+    def arrived_with(self, game, racer):
+        """
+        Whether a Twist card moved this racer at the same time. Powers about stopping
+        on a space together, or moving along with someone, don't work on them.
+        """
+        return self.move is not None and (racer in self.move.together or racer in self.warped_from(game))
+
 @dataclass
-class AfterMainEvent(Event):
+class AfterMainEvent(MovedEvent):
     racer: "Racer"
     start_position: int
     end_position: int
     distance: int
     tripped: bool = False
     cancelled: bool = False
-    walked_to: int | None = None  # where they stopped, if a whirl then moved them
-
-    def passed(self, position):
-        """Whether the racer ran past this space. A whirl isn't running past anyone."""
-        reached = self.end_position if self.walked_to is None else self.walked_to
-        return self.start_position < position < reached
+    walked_to: int | None = None  # where they stopped, if a whirl or a Twist card then moved them
+    move: "MoveEvent | None" = None
 
 @dataclass
 class MoveEvent(Event):
@@ -120,21 +137,18 @@ class MoveEvent(Event):
     tripped: bool = False
     cancelled: bool = False
     start_position: int = 0
+    together: tuple = ()  # racers a Twist card moved at the same time
+    twist: object = None  # the race's Twist when the move began
 
 @dataclass
-class AfterMoveEvent(Event):
+class AfterMoveEvent(MovedEvent):
     racer: "Racer"
     start_position: int
     end_position: int
     move: MoveEvent
     tripped: bool = False
     cancelled: bool = False
-    walked_to: int | None = None  # where they stopped, if a whirl then moved them
-
-    def passed(self, position):
-        """Whether the racer ran past this space. A whirl isn't running past anyone."""
-        reached = self.end_position if self.walked_to is None else self.walked_to
-        return self.start_position < position < reached
+    walked_to: int | None = None  # where they stopped, if a whirl or a Twist card then moved them
 
 @dataclass
 class EnterSpaceEvent(Event):

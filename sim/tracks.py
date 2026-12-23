@@ -19,15 +19,23 @@ the viewer). A track file looks like this:
 Spaces run from 1 to length - 1 (0 is Start, length is the finish line). An effect
 is a point chip ("points"), a trip ("trip"), an arrow ("move", negative to go
 back) or a whirl ("warp", the space it leads to); a space can combine them, except
-an arrow with a whirl. Files are read fresh whenever tracks are listed
-or looked up, so edits show up without restarting anything. A file anywhere on
-disk can also be raced with `--track path/to/track.json`.
+an arrow with a whirl.
+
+A track can also have a twist, which draws one Twist card a race, on the first move
+that crosses it. "cards" picks the deck, and leaving it out means every card:
+
+      "twist": {"after": 13, "cards": ["time-imp", "roast-chicken"]}
+
+Files are read fresh whenever tracks are listed or looked up, so edits show up
+without restarting anything. A file anywhere on disk can also be raced with
+`--track path/to/track.json`.
 """
 import json
 import os
 import re
 
 from Basics import Track, TrackSpace
+from Twists import CARDS, Twist
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRACKS_DIR = os.path.join(ROOT, "tracks")
@@ -46,7 +54,7 @@ def track_from_spec(spec, source="track"):
     """Build a Track from a parsed track file, or raise TrackError explaining the problem."""
     if not isinstance(spec, dict):
         raise TrackError(f"{source}: expected a JSON object with name, length and spaces.")
-    unknown = sorted(set(spec) - {"name", "length", "spaces", "description"})
+    unknown = sorted(set(spec) - {"name", "length", "spaces", "twist", "description"})
     if unknown:
         raise TrackError(f"{source}: unknown field {', '.join(map(repr, unknown))}.")
 
@@ -102,18 +110,43 @@ def track_from_spec(spec, source="track"):
             raise TrackError(f"{where} has no effect; remove it or add trip, move, points or warp.")
         spaces[position] = TrackSpace(trip=trip, move=move, points=points, warp=warp)
 
-    return Track(name=name.strip(), length=length, spaces=dict(sorted(spaces.items())))
+    twist = None if spec.get("twist") is None else twist_from_spec(spec["twist"], length, source)
+    return Track(name=name.strip(), length=length, spaces=dict(sorted(spaces.items())), twist=twist)
+
+
+def twist_from_spec(spec, length, source):
+    where = f"{source}: twist"
+    if not isinstance(spec, dict) or "after" not in spec or set(spec) - {"after", "cards"}:
+        raise TrackError(f'{where}: expected {{"after": 13}}, with "cards" to choose the deck.')
+
+    after = spec["after"]
+    if isinstance(after, bool) or not isinstance(after, int) or not 1 <= after <= length - 2:
+        raise TrackError(f"{where}: after must be the space before it, from 1 to {length - 2}.")
+
+    cards = spec.get("cards", list(CARDS))
+    if not isinstance(cards, list) or not cards:
+        raise TrackError(f"{where}: cards must be a list with at least one card.")
+    unknown = [card for card in cards if not isinstance(card, str) or card not in CARDS]
+    if unknown:
+        raise TrackError(f"{where}: unknown card {', '.join(map(repr, unknown))} (use {', '.join(CARDS)}).")
+    if len(set(cards)) != len(cards):
+        raise TrackError(f"{where}: a card is listed twice.")
+    return Twist(after=after, cards=tuple(cards))
+
+
+def spaces_to_json(track):
+    return [
+        {"position": position, "trip": space.trip, "move": space.move, "points": space.points, "warp": space.warp}
+        for position, space in sorted(track.spaces.items())
+    ]
 
 
 def track_to_json(track):
-    return {
-        "name": track.name,
-        "length": track.length,
-        "spaces": [
-            {"position": position, "trip": space.trip, "move": space.move, "points": space.points, "warp": space.warp}
-            for position, space in sorted(track.spaces.items())
-        ],
-    }
+    data = {"name": track.name, "length": track.length, "spaces": spaces_to_json(track)}
+    if track.twist is not None:
+        # With its cards, so a saved run keeps its deck when more cards are added.
+        data["twist"] = {"after": track.twist.after, "cards": list(track.twist.cards)}
+    return data
 
 
 def load_file(path):

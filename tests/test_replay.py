@@ -41,7 +41,7 @@ class RecordGameTest(unittest.TestCase):
     def test_every_racer_can_be_replayed(self):
         # Null once broke the replays of its races, which the batch had no trouble with.
         seen = set()
-        for track in ("wild", "whirly"):
+        for track in ("wild", "whirly", "twisty"):
             config = config_for(track=track, include=["second-wind"])
             for index in range(120):
                 replay, record = record_game(config, index), play_game(config, index)
