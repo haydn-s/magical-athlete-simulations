@@ -485,10 +485,10 @@ gh api -X PUT repos/haydn-s/magical-athlete-simulations/branches/main/protection
 
 ### Dependency updates
 
-Dependabot (`.github/dependabot.yml`) opens a grouped PR each Monday for web app
-packages and for GitHub Actions versions. CI runs on each one, so a green PR is
-safe to merge. Major version bumps get their own PRs. `@types/node` stays on
-Node 24's major version to match CI. The simulator itself has no dependencies.
+Nothing opens update PRs automatically. Update the web app packages (`npm update`
+in `web/`) and the GitHub Actions versions by hand, in a PR so CI runs on them.
+Keep `@types/node` on Node 24's major version to match CI. The simulator itself
+has no dependencies.
 
 ### Releases
 
