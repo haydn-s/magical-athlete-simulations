@@ -1,4 +1,5 @@
 """Rule tests for the Twist cards and Twisty Twirl, with scripted dice."""
+import dataclasses
 import os
 import sys
 import unittest
@@ -56,7 +57,7 @@ class DrawTest(unittest.TestCase):
         self.assertEqual([r.eliminated for r in racers], [False, True])
 
     def test_a_racer_who_finishes_in_the_same_move_leaves_the_card(self):
-        game, racers = twist_race("time-imp", ["Blunderdog", "Powerless"], [12, 13], [6, 1])
+        game, racers = twist_race("time-imp", ["Blunderdog", "Powerless", "Powerless"], [12, 13, 20], [6, 1])
         game.take_turn()
         self.assertEqual((racers[0].finished, game.twist.drawn), (True, ()))
         game.take_turn()
@@ -383,6 +384,259 @@ class FansDemandChaosTest(unittest.TestCase):
                 self.assertEqual(game.twist.drawn, cards)
 
 
+class LoneSurvivorTest(unittest.TestCase):
+    """The Second Wind rule that a racer left alone gets the next place, where the race has a twist."""
+
+    def test_the_last_racer_left_wins(self):
+        game, racers = twist_race("time-imp", ["Powerless", "Powerless"], [12, 5], [3])
+        game.take_turn()
+        self.assertTrue(game.race_over())
+        self.assertEqual((game.finish_order, racers[1].position, racers[1].points), ([racers[1]], 5, 5))
+
+    def test_or_comes_second(self):
+        game, racers = twist_race("time-imp", ["Powerless"] * 3, [12, 28, 5], [3, 2])
+        play(game, 2)
+        self.assertTrue(game.race_over())
+        self.assertEqual((game.finish_order, racers[2].points), ([racers[1], racers[2]], 3))
+
+    def test_doppelgangster_can_be_the_last_one(self):
+        # Nobody ran over the finish line, so there's nobody to eliminate, itself included.
+        game, racers = twist_race("time-imp", ["Powerless", "Doppelgangster"], [12, 5], [3])
+        game.take_turn()
+        self.assertEqual((racers[1].finished, racers[1].eliminated, racers[1].points), (True, False, 5))
+
+    def test_other_tracks_race_on_as_before(self):
+        game, racers = race(["MOUTH", "Powerless"], [5, 8], [3, 2])
+        play(game, 2)
+        self.assertEqual((racers[1].eliminated, racers[0].finished, game.race_over()), (True, False, False))
+
+
+class CurseWandsTest(unittest.TestCase):
+    def test_each_turn_ends_with_a_roll_to_skip(self):
+        game, racers = twist_race("curse-wands", ["Powerless"] * 4, [12, 0, 0, 0], [3, 2, 1, 4])
+        game.take_turn()
+        self.assertIs(game.current_racer(), racers[3])
+        game.take_turn()  # moves 1, then the wand's 4 comes round to the same racer
+        self.assertIs(game.current_racer(), racers[0])
+        self.assertEqual(positions(racers), [15, 0, 0, 1])
+
+    def test_racers_who_are_out_count_and_roll_too(self):
+        game, racers = twist_race("curse-wands", ["Powerless"] * 5, [12, 0, 0, 0, 0], [3, 1, 2])
+        racers[1].eliminated = racers[2].eliminated = True
+        game.take_turn()  # 1 lands on racer 2, whose 2 then lands on racer 0
+        self.assertIs(game.current_racer(), racers[0])
+        self.assertEqual((game.rng.rolls, game.turn_number), ([], 2))
+
+    def test_an_extra_turn_comes_first_but_the_wand_is_still_rolled(self):
+        game, racers = twist_race("curse-wands", ["Powerless", "Powerless", "Powerless"], [12, 0, 0], [3, 1])
+        game.next_racer_override = racers[1]
+        game.take_turn()
+        self.assertIs(game.current_racer(), racers[1])
+        self.assertEqual(game.rng.rolls, [])
+
+    def test_powers_change_the_roll(self):
+        game, racers = twist_race("curse-wands", ["Powerless", "Stunner", "Powerless", "Powerless"], [12, 16, 0, 0], [3])
+        game.take_turn()  # a 3 to move, then next to Stunner the wand can only show a 1
+        self.assertIs(game.current_racer(), racers[2])
+
+        game, racers = twist_race("curse-wands", ["Powerless", "PartyPooper", "Powerless"], [12, 5, 0], [3, 6, 1])
+        game.take_turn()
+        self.assertEqual((game.current_racer(), racers[1].position), (racers[2], 6))
+
+    def test_powers_do_not_reach_racers_who_are_out(self):
+        game, racers = twist_race("curse-wands", ["Powerless", "Powerless", "Powerless", "Stunner"], [12, 5, 0, 5], [3, 4, 2])
+        racers[1].eliminated = True
+        game.take_turn()  # the 4 lands on racer 1, who rolls a 2 next to Stunner all the same
+        self.assertIs(game.current_racer(), racers[0])
+        self.assertEqual(game.rng.rolls, [])
+
+    def test_no_roll_once_the_race_is_over(self):
+        game, racers = twist_race("curse-wands", ["Powerless"] * 3, [24, 5, 5], [6], places=1)
+        game.twist = Twist(after=13, drawn=("curse-wands",), wands=True)
+        game.take_turn()  # rolling again would run out of dice
+        self.assertEqual(game.finish_order, [racers[0]])
+
+    def test_going_round_in_circles_among_racers_who_are_out(self):
+        # Everyone's number is fixed: racer 0's 1 leads to racer 2, whose 3 leads back to racer 2.
+        game, racers = twist_race(["fans-demand-chaos", "randomness-ceased", "curse-wands"],
+                                  ["Powerless"] * 4, [12, 0, 0, 0], [3, 1, 2, 3, 4])
+        game.take_turn()
+        self.assertIs(game.current_racer(), racers[2])
+        racers[2].eliminated = True
+        game.turn_index = 0
+        game.advance_turn_order()
+        self.assertIs(game.current_racer(), racers[3])
+        self.assertIn("The curse wands go round in circles, so play passes on.", game.log)
+
+
+    def test_coming_back_to_a_racer_who_cannot_move(self):
+        # With 6s for ever, Odd Todd never moves and its wand always comes back to it.
+        game, racers = twist_race("curse-wands", ["OddTodd", "Powerless", "Powerless", "Powerless", "Powerless", "Powerless",
+                                                  "Powerless"], [3] * 7, [6] * 40)
+        game.twist = Twist(after=13, drawn=("curse-wands",), wands=True)
+        turns = 0
+        while game.current_racer() is racers[0]:
+            game.take_turn()
+            turns += 1
+        self.assertEqual((turns, game.current_racer()), (game.MAX_REPEATED_EXTRA_TURNS + 1, racers[1]))
+
+
+class AlchemyLabTest(unittest.TestCase):
+    def test_moves_after_every_turn_and_eliminates_who_it_passes(self):
+        game, racers = twist_race("alchemy-lab", ["Powerless"] * 5, [12, 0, 3, 4, 5], [3, 4, 1, 2])
+        game.take_turn()
+        self.assertEqual(game.twist.weremouth, 4)
+        self.assertEqual([r.eliminated for r in racers], [False, False, True, False, False])
+        game.take_turn()
+        self.assertEqual(game.twist.weremouth, 6)
+        self.assertEqual([r.eliminated for r in racers], [False, False, True, False, True])
+
+    def test_a_skipped_move_is_a_turn_too(self):
+        game, racers = twist_race("alchemy-lab", ["Powerless", "Powerless", "Powerless"], [12, 20, 20], [3, 2, 5])
+        racers[1].is_tripped = True
+        play(game, 2)
+        self.assertEqual((racers[1].position, game.twist.weremouth), (20, 7))
+
+    def test_leaves_over_the_finish_line_without_a_place(self):
+        game, racers = twist_race("alchemy-lab", ["Powerless"] * 3, [20, 28, 5], [1, 5])
+        game.twist = Twist(after=13, drawn=("alchemy-lab",), weremouth=27)
+        game.take_turn()
+        self.assertEqual((game.twist.weremouth, racers[1].eliminated, game.finish_order), (None, True, []))
+
+    def test_the_race_ends_when_it_leaves_one_racer(self):
+        # It passes the one in the back first, so the one in front is alone and out of danger.
+        game, racers = twist_race("alchemy-lab", ["Powerless", "Powerless"], [3, 4], [2, 6])
+        game.twist = Twist(after=13, drawn=("alchemy-lab",), weremouth=0)
+        game.take_turn()
+        self.assertEqual((positions(racers), [r.eliminated for r in racers]), ([5, 4], [False, True]))
+        self.assertEqual(game.finish_order, [racers[0]])
+
+    def test_racers_on_one_space_are_passed_together(self):
+        game, racers = twist_race("alchemy-lab", ["Powerless", "Powerless"], [1, 4], [3, 6])
+        game.twist = Twist(after=13, drawn=("alchemy-lab",), weremouth=0)
+        game.take_turn()
+        self.assertEqual(([r.eliminated for r in racers], game.finish_order), ([True, True], []))
+
+    def test_a_loose_bite_mark_is_the_weremouth(self):
+        game, racers = twist_race("alchemy-lab", ["BiteMark", "Powerless", "Powerless"], [12, 3, 20], [2, 4])
+        game.take_turn()  # the 2 turns Bite Mark loose, and the 4 is its move after the turn
+        self.assertEqual((positions(racers), game.twist.weremouth), ([4, 3, 20], None))
+        self.assertEqual([r.eliminated for r in racers], [False, True, False])
+        game.rng.rolls = [1, 5]
+        game.turn_index = 2
+        game.take_turn()
+        self.assertEqual(positions(racers), [9, 3, 21])
+
+    def test_running_past_it_before_it_warped_still_counts(self):
+        # Centaur kicks who it passed. Bite Mark can't go below the Start, but Scoocher sees the power.
+        game, racers = twist_race("alchemy-lab", ["Centaur", "BiteMark", "Scoocher"], [12, 14, 20], [4, 1])
+        racers[1].powers[0].transformed = True
+        game.take_turn()
+        self.assertEqual(positions(racers), [16, 1, 21])
+
+    def test_a_bite_mark_who_has_not_changed_is_a_racer_like_any_other(self):
+        game, racers = twist_race("alchemy-lab", ["BiteMark", "Powerless"], [12, 20], [3, 4])
+        game.take_turn()
+        self.assertEqual((racers[0].position, game.twist.weremouth, game.twist.loose), (15, 4, ()))
+
+    def test_a_warp_to_the_start_is_not_a_move(self):
+        # Whoever stands where Bite Mark was, or passed it, sees nothing happen.
+        for name in ("Banana", "MOUTH", "Romantic", "BabaYaga"):
+            with self.subTest(name=name):
+                game, racers = twist_race("alchemy-lab", ["BiteMark", name, "Powerless"], [12, 14, 5], [2, 1])
+                game.take_turn()
+                self.assertEqual((positions(racers), [r.eliminated for r in racers]), ([1, 14, 5], [False] * 3))
+
+
+class MirrorWorldTest(unittest.TestCase):
+    def test_the_race_turns_around_at_the_end_of_the_turn(self):
+        game, racers = twist_race("mirror-world", ["Powerless"] * 3, [12, 20, 2], [3, 4])
+        game.take_turn()
+        self.assertEqual(positions(racers), [15, 10, 28])
+        game.take_turn()
+        self.assertEqual(positions(racers), [15, 14, 28])
+
+    def test_powers_react_to_the_move_that_drew_it_first(self):
+        game, racers = twist_race("mirror-world", ["Powerless", "Banana", "MOUTH"], [12, 14, 1], [3])
+        game.take_turn()
+        self.assertEqual((positions(racers), racers[0].is_tripped), ([15, 16, 29], True))
+
+    def test_racers_on_the_start_finish_closest_in_turn_order_first(self):
+        game, racers = twist_race("mirror-world", ["Powerless"] * 5, [0, 0, 12, 0, 20], [3])
+        game.turn_index = 2
+        game.take_turn()
+        self.assertTrue(game.race_over())
+        self.assertEqual(game.finish_order, [racers[3], racers[0]])
+        self.assertEqual([r.points for r in racers], [3, 0, 0, 5, 0])
+
+    def test_doppelgangster_eliminates_the_first_of_them(self):
+        game, racers = twist_race("mirror-world", ["Powerless", "Powerless", "Doppelgangster"], [12, 0, 5], [3])
+        game.take_turn()
+        self.assertEqual((racers[1].eliminated, game.finish_order), (True, []))
+
+    def test_racers_who_are_out_keep_the_number_they_had(self):
+        game, racers = twist_race("mirror-world", ["Powerless"] * 3, [12, 20, 2], [3])
+        racers[2].eliminated = True
+        game.take_turn()
+        self.assertEqual(positions(racers), [15, 10, 2])
+
+    def test_everything_on_the_track_stays_where_it_is(self):
+        spaces = {4: TrackSpace(warp=9), 9: TrackSpace(warp=4), 25: TrackSpace(move=3, points=1), 1: TrackSpace(trip=True)}
+        game, racers = twist_race("mirror-world", ["Powerless", "MadBomber", "CrossingGuard"], [12, 20, 2], [3], spaces, start=True)
+        guard = racers[2].powers[0]
+        bombs, crosswalk = sorted(game.bombs), guard.crosswalk_position
+        self.assertEqual(len(bombs), 3)
+        game.take_turn()
+        self.assertEqual(sorted(30 - position for position in game.bombs), bombs)
+        self.assertEqual(set(game.bombs.values()), {racers[1]})
+        self.assertEqual(guard.crosswalk_position, 30 - crosswalk)
+        self.assertEqual(game.track.spaces, {
+            26: TrackSpace(warp=21), 21: TrackSpace(warp=26), 5: TrackSpace(move=3, points=1), 29: TrackSpace(trip=True)})
+        self.assertEqual((game.track.first_corner, game.track.second_corner), (15, 18))
+
+    def test_turning_a_track_twice_changes_nothing(self):
+        for name, track in tracks.available().items():
+            with self.subTest(track=name):
+                self.assertEqual(track.turned_around().turned_around(), track)
+
+    def test_null_now_has_the_others_ahead(self):
+        game, racers = twist_race("mirror-world", ["Powerless", "Null", "Legs"], [12, 25, 5], [3])
+        self.assertFalse(game.powers_are_off(racers[2]))
+        game.take_turn()
+        self.assertTrue(game.powers_are_off(racers[2]))
+
+    def test_the_fans_other_card_waits_for_it(self):
+        def after(*cards, spots=(12, 20, 2), rolls=(3,)):
+            game, racers = twist_race(["fans-demand-chaos", *cards], ["Powerless"] * 3, list(spots), rolls)
+            game.take_turn()
+            return game, racers
+
+        game, racers = after("mirror-world", "bonkbug-infestation")
+        self.assertEqual((sorted(game.track.spaces), game.twist.drawn[1:]), ([28, 29], ("mirror-world", "bonkbug-infestation")))
+        game, racers = after("bonkbug-infestation", "mirror-world")
+        self.assertEqual(sorted(game.track.spaces), [1, 2])
+        game, racers = after("mirror-world", "roast-chicken")
+        self.assertEqual(positions(racers), [15, 17, 28])
+        game, racers = after("roast-chicken", "mirror-world")
+        self.assertEqual(positions(racers), [15, 10, 21])
+        game, racers = after("mirror-world", "time-imp")
+        self.assertEqual([r.eliminated for r in racers], [True, False, False])
+        game, racers = after("mirror-world", "pinata")
+        self.assertEqual(sorted(game.track.spaces), [p for p in range(16, 30) if p != 28])
+
+    def test_with_the_weremouth(self):
+        game, _ = twist_race(["fans-demand-chaos", "mirror-world", "alchemy-lab"], ["Powerless"] * 3, [12, 20, 2], [3, 4])
+        game.take_turn()
+        self.assertEqual(game.twist.weremouth, 4)  # put on the new Start, and it moves right away
+        game, racers = twist_race(["fans-demand-chaos", "alchemy-lab", "mirror-world"], ["Powerless"] * 3, [12, 20, 2], [3])
+        game.take_turn()
+        self.assertIsNone(game.twist.weremouth)  # it was on the old one, which is the finish line now
+        game, racers = twist_race("mirror-world", ["Powerless"] * 3, [12, 20, 2], [3, 1])
+        game.twist = Twist(after=13, cards=("mirror-world",), weremouth=8)
+        game.take_turn()
+        self.assertEqual(game.twist.weremouth, 23)
+
+
 class TwistFileTest(unittest.TestCase):
     def spec(self, twist):
         return {"name": "Test", "length": 30, "twist": twist}
@@ -421,8 +675,8 @@ class TwistyTwirlTest(unittest.TestCase):
     # nothing, which is also what the rulebook says. It takes one of these:
     #   Randomness Ceased, when every lap comes out the same
     #   the Conveyor Belt with Stickler, as nobody can move just 1 or 2 to finish exactly
-    #   a crowd next to Stunner, or one racer left who can't move, such as Hare
-    MAX_DEADLOCKS = 10  # in 1,500 races; 3 is usual
+    #   a crowd next to Stunner
+    MAX_DEADLOCKS = 10  # in 1,500 races; 1 or 2 is usual
 
     def test_every_card_gets_drawn(self):
         config, _ = batch.build_config(games=200, seed=4, track="twisty")
@@ -443,6 +697,52 @@ class TwistyTwirlTest(unittest.TestCase):
                 self.assertEqual([(s["position"], s["move"]) for s in replay["frames"][-1]["spaces"]], [(28, -5), (29, -5)])
                 seen = True
         self.assertTrue(seen)
+
+    def test_every_racer_races_with_each_card_that_keeps_acting(self):
+        config, _ = batch.build_config(games=90, seed=1, track="twisty", include=["second-wind"])
+        for card in ("alchemy-lab", "curse-wands", "mirror-world"):
+            with self.subTest(card=card):
+                track = dataclasses.replace(config.track, twist=Twist(after=2, cards=(card,)))
+                one_card, seen = dataclasses.replace(config, track=track), set()
+                for number in range(90):
+                    record = play_game(one_card, number)
+                    self.assertIsNone(record["error"])
+                    seen.update(r["name"] for r in record["racers"])
+                self.assertEqual(seen, {entry.name for entry in config.pool})
+
+    def test_turning_around_leaves_everything_in_place(self):
+        config, _ = batch.build_config(games=400, seed=8, track="twisty", include=["second-wind"])
+        turns = bombs = 0
+        for number in range(400):
+            replay = record_game(config, number)
+            frames = [replay["initial"], *replay["frames"]]
+            at = next((i for i, frame in enumerate(frames) if "turned" in frame), None)
+            if at is None:
+                continue
+            before, after = frames[at - 1], frames[at]
+            self.assertIn("turns around", after["text"])
+            for seat, status in enumerate(before["status"]):
+                if status != "finished":
+                    self.assertEqual(before["positions"][seat] + after["positions"][seat], 30)
+            self.assertEqual(sorted(30 - position for position in after["bombs"]), before["bombs"])
+            turns += 1
+            bombs += len(before["bombs"])
+        self.assertGreater(turns, 20)
+        self.assertGreater(bombs, 0)
+
+    def test_replays_give_the_crosswalk_as_it_was_first_numbered(self):
+        config, _ = batch.build_config(games=1, seed=8, track="twisty", focus=["CrossingGuard"])
+        for card in ("mirror-world", "curse-wands"):
+            track = dataclasses.replace(config.track, twist=Twist(after=2, cards=(card,)))
+            self.assertEqual(record_game(dataclasses.replace(config, track=track), 0)["crosswalk"], 27)
+
+    def test_replays_show_the_weremouth(self):
+        config, _ = batch.build_config(games=1, seed=8, track="twisty")
+        track = dataclasses.replace(config.track, twist=Twist(after=2, cards=("alchemy-lab",)))
+        replay = record_game(dataclasses.replace(config, track=track), 0)
+        spots = list(dict.fromkeys(frame["weremouth"] for frame in replay["frames"] if "weremouth" in frame))
+        self.assertEqual((spots[0], spots), (0, sorted(spots)))
+        self.assertGreater(len(spots), 3)
 
     def test_agents_play_the_same_game(self):
         config, _ = batch.build_config(games=400, seed=3, track="twisty", include=["second-wind"])
@@ -467,6 +767,22 @@ class TwistyTwirlTest(unittest.TestCase):
         self.assertEqual((seen["twist: The Piñata"], seen["twist: Time Imp"], seen["space +2: points"]), (1, 0, 1))
         self.assertEqual((seen["racer +0: always rolls / 6"], seen["racer +1: always rolls / 6"]), (0.5, 1))
 
+    def test_agents_see_the_weremouth(self):
+        game, _ = twist_race("alchemy-lab", ["Powerless", "Powerless"], [12, 14], [3, 6])
+        encoding = Encoding(game.track, 2)
+        names = encoding.feature_names()
+        self.assertEqual(len(names), encoding.num_features)
+        for on_track, position in ((0, 0), (1, 0.2)):
+            seen = dict(zip(names, encoding.observe(game, 1, "ride", 0)[0], strict=True))
+            self.assertEqual(seen["W.E.R.E.M.O.U.T.H. on the track"], on_track)
+            self.assertAlmostEqual(seen["W.E.R.E.M.O.U.T.H. position"], position, places=5)
+            if not on_track:
+                game.take_turn()
+        # An agent trained with a deck from before this card still fits it.
+        deck = tuple(CARDS)[:8]
+        old = Encoding(dataclasses.replace(game.track, twist=Twist(after=13, cards=deck)), 7)
+        self.assertEqual(old.num_features, Encoding(tracks.lookup("whirly"), 7).num_features + 8 + 7)
+
     def test_agents_for_other_tracks_see_what_they_did(self):
         plain = Encoding(tracks.lookup("whirly"), 5)
         self.assertEqual(plain.num_features, len(plain.feature_names()))
@@ -483,7 +799,7 @@ class TwistyTwirlTest(unittest.TestCase):
                     stuck = [r["name"] for r in record["racers"] if not (r["finished"] or r["eliminated"])]
                     twists = record_game(config, record["game"])["frames"][-1]["twists"]
                     self.assertTrue(
-                        "Randomness Ceased" in twists or "Stunner" in stuck or len(stuck) == 1
+                        "Randomness Ceased" in twists or "Stunner" in stuck
                         or ("The Conveyor Belt" in twists and "Stickler" in stuck), record)
         self.assertLessEqual(deadlocks, self.MAX_DEADLOCKS)
 

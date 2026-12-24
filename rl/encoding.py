@@ -61,6 +61,9 @@ class Encoding:
         self.cards = track.twist.cards if track.twist else ()
         if self.cards:
             self.num_features += len(self.cards) + players
+        self.has_weremouth = "alchemy-lab" in self.cards  # and where its piece is
+        if self.has_weremouth:
+            self.num_features += 2
 
         self._faces = [[float(face == value) for face in range(1, DIE_FACES + 1)] for value in range(DIE_FACES + 1)]
         self._kinds = [[float(i == k) for i in range(len(KINDS))] for k in range(len(KINDS))]
@@ -85,6 +88,8 @@ class Encoding:
         if self.cards:
             names += [f"twist: {CARDS[card].name}" for card in self.cards]
             names += [f"racer +{offset}: always rolls / {DIE_FACES}" for offset in range(self.players)]
+        if self.has_weremouth:
+            names += ["W.E.R.E.M.O.U.T.H. on the track", "W.E.R.E.M.O.U.T.H. position"]
         return names
 
     def actions(self, game, seat, kind, options):
@@ -169,6 +174,9 @@ class Encoding:
         if self.cards:
             features += [card in game.twist.drawn for card in self.cards]
             features += [(game.fixed_roll(racer) or 0) / DIE_FACES for racer in racers]
+        if self.has_weremouth:
+            piece = game.twist.weremouth
+            features += (piece is not None, (piece or 0) / length)
 
         # A racer who gained a power shows as the racer it came from.
         shown = [racer.identifier if racer.power_from is None else racer.power_from for racer in racers]

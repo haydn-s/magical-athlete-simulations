@@ -78,16 +78,17 @@ class Track:
     length: int = 30
     spaces: dict[int, TrackSpace] = field(default_factory=dict)
     twist: object = None  # a Twists.Twist, on a track that has one
+    turned: bool = False  # whether it's being run the other way; see turned_around()
 
     # The standard board is a loop with corners on 12 and 15 of its 30 spaces.
     # Other lengths put them at the same fractions of the track.
     @property
     def first_corner(self):
-        return round(self.length * 12 / 30)
+        return self.length - round(self.length * 15 / 30) if self.turned else round(self.length * 12 / 30)
 
     @property
     def second_corner(self):
-        return round(self.length * 15 / 30)
+        return self.length - round(self.length * 12 / 30) if self.turned else round(self.length * 15 / 30)
 
     def resolve_space(self, game, racer):
         """
@@ -148,6 +149,14 @@ class Track:
         """A copy with some spaces changed. Races share their track, so they never change it."""
         spaces = {**self.spaces, **changes}
         return replace(self, spaces={p: spaces[p] for p in sorted(spaces) if spaces[p] != TrackSpace()})
+
+    def turned_around(self):
+        """The same track run the other way. Its spaces are numbered from the new Start: 20 of 30 is now 10."""
+        spaces = {
+            self.length - position: space if space.warp is None else replace(space, warp=self.length - space.warp)
+            for position, space in reversed(self.spaces.items())
+        }
+        return replace(self, spaces=spaces, turned=not self.turned)
 
 
 class NoLog(list):
@@ -423,21 +432,37 @@ class Game:
         if self.track.has_finished(racer.position):
             if self.takes_a_dive(racer):
                 return
+            self.finish(racer)
 
-            racer.finished = True
+    def finish(self, racer):
+        """Give a racer the next place."""
+        racer.finished = True
 
-            if racer not in self.finish_order:
-                self.finish_order.append(racer)
+        if racer not in self.finish_order:
+            self.finish_order.append(racer)
 
-            if len(self.finish_order) == 1:
-                racer.points += 5
-            if len(self.finish_order) == 2:
-                racer.points += 3
+        if len(self.finish_order) == 1:
+            racer.points += 5
+        if len(self.finish_order) == 2:
+            racer.points += 3
 
-            self.log.append(
-                f"{racer.name} finishes in place {len(self.finish_order)}!"
-            )
-            self.emit(RacerFinishedEvent(racer=racer, place=len(self.finish_order)))
+        self.log.append(
+            f"{racer.name} finishes in place {len(self.finish_order)}!"
+        )
+        self.emit(RacerFinishedEvent(racer=racer, place=len(self.finish_order)))
+
+    def place_last_one_left(self):
+        """
+        The Second Wind rulebook's rule for a racer left alone: the race ends, and they get
+        the next place from wherever they are. The game asks on tracks with a twist only,
+        as it would change results people already have for the others.
+        """
+        if self.race_over():
+            return
+        left = self.get_active_racers()
+        if len(left) == 1:
+            self.log.append(f"{left[0].name} is the only racer left, so the race is over.")
+            self.finish(left[0])
 
     def takes_a_dive(self, racer):
         """Whether a Doppelgangster eliminates this racer, about to finish 1st, instead."""
@@ -553,21 +578,44 @@ class Game:
         return self.racers[self.turn_index]
 
     def advance_turn_order(self):
+        cursed = self.twist is not None and self.twist.wands and not self.race_over()
+        skip = self.twist.wave_wand(self, self.current_racer()) if cursed else 0
+
         if self.next_racer_override is not None:
             racer, self.next_racer_override = self.next_racer_override, None
 
             # Some racers can hand themselves turns forever without the race moving on
             # (Skipper next to Stunner, with Gunk), so the same one only comes so often.
-            key = (racer.identifier, self.get_loop_state())
-            taken = self.extra_turns.get(key, 0)
-            if taken < self.MAX_REPEATED_EXTRA_TURNS:
-                self.extra_turns[key] = taken + 1
+            if self.allow_extra_turn(racer):
                 self.turn_index = self.racers.index(racer)
                 return
 
             self.log.append(f"{racer.name}'s extra turns aren't getting anywhere, so play passes on.")
 
-        self.turn_index = (self.turn_index + 1) % len(self.racers)
+        self.turn_index = (self.turn_index + 1 + skip) % len(self.racers)
+        if cursed:
+            self.twist.skip_past_racers_who_are_out(self)
+            # The wands can also keep coming back to the same few racers.
+            if not self.race_over() and not self.allow_extra_turn(self.current_racer()):
+                self.log.append(f"The curse wands keep coming back to {self.current_racer().name}, so play passes on.")
+                self.pass_on()
+
+    def allow_extra_turn(self, racer):
+        """Count a turn that isn't simply the next in order. No once it has come too often with nobody moving."""
+        key = (racer.identifier, self.get_loop_state())
+        taken = self.extra_turns.get(key, 0)
+        if taken >= self.MAX_REPEATED_EXTRA_TURNS:
+            return False
+        self.extra_turns[key] = taken + 1
+        return True
+
+    def pass_on(self):
+        """Give the turn to the next racer who is still in the race."""
+        for _ in self.racers:
+            self.turn_index = (self.turn_index + 1) % len(self.racers)
+            racer = self.current_racer()
+            if not (racer.finished or racer.eliminated):
+                return
 
     def take_turn(self):
         self.duels_this_chain = 0
@@ -865,6 +913,8 @@ class Game:
 
     def end_turn(self, racer, start_position, recovered_from_trip=False):
         self.stop_sliding(racer)
+        if self.twist is not None:
+            self.place_last_one_left()
         end_turn_event = EndTurnEvent(
             racer=racer,
             start_position=start_position,
@@ -873,6 +923,9 @@ class Game:
         )
         if not self.race_cancelled:  # nobody gets to react to that
             self.emit(end_turn_event)
+        if self.twist is not None:
+            self.place_last_one_left()
+            self.twist.after_turn(self)
 
         self.turn_number += 1
         self.advance_turn_order()

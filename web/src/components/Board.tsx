@@ -1,5 +1,5 @@
-import { memo } from "react";
-import { TOKEN_R, initials, placeTokens, twistMark, type BoardLayout } from "../lib/board";
+import { memo, useMemo } from "react";
+import { TOKEN_R, initials, placeTokens, turnedAround, twistMark, type BoardLayout } from "../lib/board";
 import type { ReplayState, TrackInfo, TrackSpace } from "../types";
 
 /** Seat colors: the eight categorical slots in order, then gray (initials still identify them). */
@@ -19,7 +19,7 @@ export function Token({ name, seat, size = 22 }: { name: string; seat: number; s
 }
 
 export function Board({
-  layout,
+  layout: printed,
   track,
   crosswalk,
   racers,
@@ -33,6 +33,10 @@ export function Board({
   state: ReplayState;
   actor: number | null;
 }) {
+  const turned = state.turned ?? false;
+  const layout = useMemo(() => (turned ? turnedAround(printed) : printed), [printed, turned]);
+  const twist = useMemo(() => (track.twist ? twistMark(printed, track.twist.after) : null), [printed, track]);
+  const monster = state.weremouth === undefined ? null : state.weremouth === 0 ? layout.start : layout.cell(state.weremouth);
   const placed = placeTokens(
     layout,
     racers.map((_, i) => ({ position: state.positions[i], status: state.status[i] })),
@@ -46,7 +50,24 @@ export function Board({
       role="img"
       aria-label={`${track.name} board. The standings list gives every racer's position as text.`}
     >
-      <Spaces layout={layout} track={track} spaces={state.spaces ?? track.spaces} crosswalk={crosswalk} />
+      <Spaces
+        layout={layout}
+        track={track}
+        twist={twist}
+        spaces={state.spaces ?? track.spaces}
+        crosswalk={crosswalk !== null && turned ? printed.length - crosswalk : crosswalk}
+        turned={turned}
+      />
+
+      {monster && (
+        <g className="weremouth" transform={`translate(${monster.x + monster.w - 13},${monster.y + monster.h - 12})`}>
+          <title>{`The W.E.R.E.M.O.U.T.H., ${state.weremouth === 0 ? "at the start" : `on space ${state.weremouth}`}`}</title>
+          <rect x={-10} y={-9} width={20} height={18} rx={4} />
+          <text dy="0.35em" textAnchor="middle">
+            W
+          </text>
+        </g>
+      )}
 
       {state.bombs.map((position) => {
         const cell = layout.cell(position);
@@ -87,13 +108,17 @@ export function Board({
 const Spaces = memo(function Spaces({
   layout,
   track,
+  twist,
   spaces,
   crosswalk,
+  turned,
 }: {
   layout: BoardLayout;
   track: TrackInfo;
+  twist: { x: number; y: number } | null;
   spaces: TrackSpace[];
   crosswalk: number | null;
+  turned: boolean;
 }) {
   const effects = new Map(spaces.map((s) => [s.position, s]));
   const cells = [];
@@ -120,7 +145,7 @@ const Spaces = memo(function Spaces({
       <g key={p} className={`space${kind ? ` space-${kind}` : ""}`}>
         <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={8} />
         <text className="space-number" x={box.x + 6} y={box.y + 13}>
-          {p}
+          {turned && p === layout.length ? 0 : p}
         </text>
         {label && (
           <text className="space-label" x={box.x + box.w / 2} y={box.y + box.h - 6} textAnchor="middle">
@@ -138,8 +163,6 @@ const Spaces = memo(function Spaces({
       </g>,
     );
   }
-
-  const twist = track.twist && twistMark(layout, track.twist.after);
 
   return (
     <g>

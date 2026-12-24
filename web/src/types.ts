@@ -182,6 +182,10 @@ export interface ReplayState {
   twists?: string[];
   /** Every marked space, once a Twist card has changed the board. */
   spaces?: TrackSpace[];
+  /** Where Alchemy Lab's W.E.R.E.M.O.U.T.H. piece is, while it's on the track. */
+  weremouth?: number;
+  /** Mirror World has turned the race around, so every space above is numbered from the other end. */
+  turned?: boolean;
 }
 
 export interface ReplayFrame extends ReplayState {

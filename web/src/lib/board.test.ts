@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Replay, ReplayFrame, ReplayState } from "../types";
-import { CELL, GAP, PER_ROW, SIDE, TOKEN_R, boardLayout, cluster, initials, placeTokens, twistMark } from "./board";
+import { CELL, GAP, PER_ROW, SIDE, TOKEN_R, boardLayout, cluster, initials, placeTokens, turnedAround, twistMark } from "./board";
 import { describeRacer, nextTurn, previousTurn, stateAt, stepCount, turnStarts } from "./replay";
 
 describe("boardLayout", () => {
@@ -33,6 +33,14 @@ describe("boardLayout", () => {
     const even = boardLayout(PER_ROW * 2); // ends at the left edge
     expect(even.finish.x).toBeLessThan(even.cell(20).x);
     expect(even.finish.y).toBe(even.cell(20).y);
+  });
+
+  it("turns around without moving a space, and swaps Start and Finish", () => {
+    const turned = turnedAround(layout);
+    for (let p = 1; p < layout.length; p++) expect(turned.cell(layout.length - p)).toEqual(layout.cell(p));
+    expect(turned.cell(layout.length)).toEqual(layout.cell(layout.length));
+    expect([turned.start, turned.finish]).toEqual([layout.finish, layout.start]);
+    expect(turnedAround(turned).cell(12)).toEqual(layout.cell(12));
   });
 
   it("puts the twist halfway between its two spaces, also where the track turns", () => {
