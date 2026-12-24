@@ -64,7 +64,7 @@ races them alone. In the viewer's New run form, use **Add Second Wind**.
 
 | Not in yet | Why |
 | --- | --- |
-| Alchemy Lab, Curse Wands, Mirror World, Season Finale | the four hardest Twist cards, still to come |
+| Season Finale | the hardest Twist card, still to come: it's a second race |
 | Swap Meet | a Twist card about a player's other racers |
 | Re-Runner, Switcharoo | only matter across several races or players |
 
@@ -105,7 +105,7 @@ Things to know when reading results:
   Stunner can move (with Gunk and The Hose, say), or because the only racer left has
   Hare's power, which never moves alone in the lead. They're reported as stalled.
 
-On Twisty Twirl, the first move from space 13 to 14 draws one of 8 Twist cards. The
+On Twisty Twirl, the first move from space 13 to 14 draws one of 11 Twist cards. The
 layout comes from magsim and hasn't been checked against a printed board. Where the
 cards leave room, the simulator plays them like this:
 
@@ -119,7 +119,19 @@ cards leave room, the simulator plays them like this:
 - **Randomness Ceased:** Stunner still makes a roll a 1. Party Pooper complains once
   about a 6, which then stands.
 - **Bonkbugs and Piñata chips** work on racers who move there, not on ones who warp.
-- About 1 race in 500 with the expansion's racers ends in a deadlock, mostly because
+- **Mirror World** turns the race around at the end of the turn that drew it. Everything
+  on the track keeps its place, and spaces are numbered from the new Start from then on,
+  also in replays. The Fans' other card, if it's drawn second, comes after the turn.
+- **Alchemy Lab:** the W.E.R.E.M.O.U.T.H. passes racers it runs over, not ones on the
+  space it stops on. A Bite Mark who has already transformed goes back to the Start and
+  gets its extra moves instead. One who transforms later does so as usual.
+- **Curse Wands:** racers who are out also roll, but no racer's power changes those rolls.
+  An extra turn, such as Genius's, comes before the wand. When the wands keep coming
+  back to the same racers and nobody moves, play passes on.
+- **When only one racer is left,** the race ends and they get the next place, as the
+  Second Wind rulebook says. That's only on tracks with a twist, so that results on the
+  others stay the same.
+- About 1 race in 900 with the expansion's racers ends in a deadlock, mostly because
   Randomness Ceased repeats the same lap forever. The places left score nothing.
 
 ### Investigating one game

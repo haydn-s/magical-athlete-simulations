@@ -1157,6 +1157,17 @@ a.button.primary {
   font-size: 12px;
   font-weight: 700;
 }
+.board .weremouth {
+  transition: transform 260ms ease;
+}
+.board .weremouth rect {
+  fill: var(--status-critical);
+}
+.board .weremouth text {
+  fill: var(--surface-1);
+  font-size: 12px;
+  font-weight: 700;
+}
 .board .bomb circle {
   fill: var(--text-primary);
 }

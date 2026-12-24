@@ -72,6 +72,19 @@ export function boardLayout(length: number): BoardLayout {
   };
 }
 
+/** The same board run the other way: Start and Finish trade places, and spaces count from the new Start. */
+export function turnedAround(layout: BoardLayout): BoardLayout {
+  const { length, start, finish, cell } = layout;
+  return {
+    ...layout,
+    start: finish,
+    finish: start,
+    // The last space stays next to the new Start, as space 0.
+    cell: (position) => cell(position === length ? length : length - position),
+    route: [...layout.route].reverse(),
+  };
+}
+
 /** Where the twist goes: on the line between the space before it and the next one. */
 export function twistMark(layout: BoardLayout, after: number): { x: number; y: number } {
   const [x1, y1] = center(layout.cell(after));

@@ -44,6 +44,7 @@ class Recorder:
     def __init__(self, game):
         self.game = game
         self.track = game.track
+        self.left_before = set()  # seats eliminated before Mirror World turned the race around
         self.actor = None
         self.frames = []
         # Not a power, so Null must never switch it off: always=True.
@@ -67,6 +68,15 @@ class Recorder:
             state["twists"] = [CARDS[card].name for card in game.twist.drawn]
             if game.track is not self.track:  # a card changed the board
                 state["spaces"] = spaces_to_json(game.track)
+            if game.twist.weremouth is not None:
+                state["weremouth"] = game.twist.weremouth
+            if game.track.turned:
+                # Every position now counts from the other end, also for tokens that were out by then.
+                state["turned"] = True
+                for seat in self.left_before:
+                    state["positions"][seat] = game.track.length - state["positions"][seat]
+            else:
+                self.left_before = {seat for seat, r in enumerate(game.racers) if r.eliminated}
         return state
 
     def snapshot(self, text):
@@ -93,6 +103,8 @@ def record_game(config, index):
          if isinstance(p, CrossingGuardPower) and p.crosswalk_position is not None),
         None,
     )
+    if crosswalk is not None and game.track.turned:
+        crosswalk = game.track.length - crosswalk  # as it was numbered at the start
     return {
         "game": index,
         "seed": config.seed,
