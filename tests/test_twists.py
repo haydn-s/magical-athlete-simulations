@@ -284,6 +284,13 @@ class ScryingPoolTest(unittest.TestCase):
         racer = self.after("Powerless", 27, [6], others=["Stickler"])
         self.assertEqual((racer.position, racer.eliminated), (27, False))
 
+    def test_a_racer_who_is_already_home_is_safe(self):
+        # Cheerleader's own power takes it over the line, before the main move it had rolled a 6 for.
+        game, racers = twist_race("scrying-pool", ["Cheerleader", "Powerless", "Powerless"], [29, 5, 6], [6])
+        game.twist = Twist(after=13, drawn=("scrying-pool",), deadly_distance=6)
+        game.take_turn()
+        self.assertEqual((racers[0].finished, racers[0].eliminated, game.finish_order), (True, False, [racers[0]]))
+
     def test_racers_steer_clear_of_it(self):
         self.assertEqual(self.after("Magician", 2, [6, 4]).position, 6)      # rerolls a 6
         self.assertEqual(self.after("Magician", 2, [2, 1]).position, 3)      # but doesn't push its luck

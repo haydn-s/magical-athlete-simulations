@@ -714,7 +714,8 @@ class Game:
 
             # existing move_racer logic continues...
 
-        if source == "main" and self.twist is not None and self.twist.eliminates(steps):
+        # A racer can already be home by now: Cheerleader may finish with its power before its main move.
+        if source == "main" and self.twist is not None and self.twist.eliminates(steps) and not racer.finished:
             racer.eliminated = True
             self.log.append(f"{racer.name} would move {steps}, so the Scrying Pool eliminates them.")
             return
