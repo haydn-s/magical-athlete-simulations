@@ -64,6 +64,9 @@ class Encoding:
         self.has_weremouth = "alchemy-lab" in self.cards  # and where its piece is
         if self.has_weremouth:
             self.num_features += 2
+        self.has_finale = "season-finale" in self.cards  # and whether it's the second race
+        if self.has_finale:
+            self.num_features += 1
 
         self._faces = [[float(face == value) for face in range(1, DIE_FACES + 1)] for value in range(DIE_FACES + 1)]
         self._kinds = [[float(i == k) for i in range(len(KINDS))] for k in range(len(KINDS))]
@@ -90,6 +93,8 @@ class Encoding:
             names += [f"racer +{offset}: always rolls / {DIE_FACES}" for offset in range(self.players)]
         if self.has_weremouth:
             names += ["W.E.R.E.M.O.U.T.H. on the track", "W.E.R.E.M.O.U.T.H. position"]
+        if self.has_finale:
+            names += ["Season Finale's second race"]
         return names
 
     def actions(self, game, seat, kind, options):
@@ -106,22 +111,24 @@ class Encoding:
             elif kind == "join pair":
                 # Named by the nearer (by seat) of the two racers standing there.
                 action = FIRST_RACER + min(
-                    (game.racers.index(racer) - seat) % players for racer in game.racers_at_position(option)
+                    (game.seats.index(racer) - seat) % players for racer in game.racers_at_position(option)
                 )
             elif isinstance(option, int):
                 action = FIRST_NUMBER + option
             elif isinstance(option, tuple):
                 racer, direction = option
                 first = self.first_push if direction > 0 else self.first_pull
-                action = first + (game.racers.index(racer) - seat) % players
+                action = first + (game.seats.index(racer) - seat) % players
             else:
-                action = FIRST_RACER + (game.racers.index(option) - seat) % players
+                action = FIRST_RACER + (game.seats.index(option) - seat) % players
             legal[action] = option
         return legal
 
     def observe(self, game, seat, kind, value):
         """(features, racer ids) as the player in this seat sees the race."""
-        racers = game.racers[seat:] + game.racers[:seat]
+        racers = game.seats[seat:] + game.seats[:seat]
+        finale = game.seats is not game.racers
+        watching = game.twist.others if finale else ()  # shown like racers who are eliminated
         length = self.track.length
         chooser = racers[0]
         position = min(chooser.position, length)
@@ -131,7 +138,7 @@ class Encoding:
         progress = []
         for racer in racers:
             level = 0.0
-            for power in racer.powers:
+            for power in () if racer in watching else racer.powers:
                 progressed, other = power.public_state()
                 level = max(level, progressed)
                 if other is not None:
@@ -141,10 +148,11 @@ class Encoding:
         still_in = 0
         seats = []
         for racer, level in zip(racers, progress):
-            if not (racer.finished or racer.eliminated):
+            eliminated = racer.eliminated or (racer in watching and not racer.finished)
+            if not (racer.finished or eliminated):
                 still_in += 1
             seats += (
-                racer.position / length, racer.finished, racer.eliminated, racer.is_tripped, racer.points / 10,
+                racer.position / length, racer.finished, eliminated, racer.is_tripped, racer.points / 10,
                 racer.virus_skip_main_turn, racer is current, level, racer in attached,
             )
 
@@ -177,6 +185,8 @@ class Encoding:
         if self.has_weremouth:
             piece = game.twist.weremouth
             features += (piece is not None, (piece or 0) / length)
+        if self.has_finale:
+            features.append(finale)
 
         # A racer who gained a power shows as the racer it came from.
         shown = [racer.identifier if racer.power_from is None else racer.power_from for racer in racers]

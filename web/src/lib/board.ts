@@ -146,7 +146,7 @@ export function placeTokens(layout: BoardLayout, racers: TokenState[], finishOrd
   const finishers = [...finishOrder, ...racers.map((_, i) => i).filter((i) => racers[i].status === "finished" && !finishOrder.includes(i))];
   finishers.forEach((seat) => add("finish", seat));
   racers.forEach((r, seat) => {
-    if (r.status === "finished") return;
+    if (r.status === "finished" || r.status === "watching") return;
     if (r.position <= 0) add("start", seat);
     else if (r.position > layout.length) add("finish", seat);
     else add(String(r.position), seat);

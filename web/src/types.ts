@@ -174,7 +174,8 @@ export interface TrackInfo {
 /** The board at one moment; racer arrays are indexed by seat - 1. */
 export interface ReplayState {
   positions: number[];
-  status: ("" | "tripped" | "finished" | "eliminated")[];
+  /** "watching": not in the second race, which Season Finale runs between two of the racers. */
+  status: ("" | "tripped" | "finished" | "eliminated" | "watching")[];
   points: number[];
   finish_order: number[];
   bombs: number[];
@@ -186,6 +187,8 @@ export interface ReplayState {
   weremouth?: number;
   /** Mirror World has turned the race around, so every space above is numbered from the other end. */
   turned?: boolean;
+  /** Only in Season Finale's second race, in place of the replay's own crosswalk. */
+  crosswalk?: number | null;
 }
 
 export interface ReplayFrame extends ReplayState {
@@ -200,6 +203,7 @@ export interface Replay {
   track: TrackInfo;
   places_to_award: number;
   racers: { name: string; seat: number }[];
+  /** As the track is numbered at the start. */
   crosswalk: number | null;
   initial: ReplayState;
   frames: ReplayFrame[];

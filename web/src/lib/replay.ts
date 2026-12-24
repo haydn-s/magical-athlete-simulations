@@ -45,6 +45,8 @@ export function describeRacer(state: ReplayState, seat: number, length: number):
     }
     case "eliminated":
       return `eliminated on ${position}`;
+    case "watching":
+      return "not in the finale";
     case "tripped":
       return position <= 0 ? "tripped at the start" : `tripped on ${position}`;
     default:

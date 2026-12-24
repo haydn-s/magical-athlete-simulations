@@ -7,13 +7,12 @@ The first move that crosses a track's twist line draws a card, which changes the
 race. Twists are a track power, so a card is dealt with before racers' powers react
 to that move, and nothing it does counts as a racer's power.
 
-Not here: Season Finale, which is still to come, and Swap Meet, which is about a
-player's other racers.
+Not here: Swap Meet, which is about a player's other racers.
 """
 from dataclasses import dataclass, field, replace
 
-from Basics import TrackSpace
-from Events import BeforeMainEvent
+from Basics import Game, TrackSpace
+from Events import BeforeMainEvent, RaceEndEvent
 from Powers import BiteMarkPower, CrossingGuardPower
 
 
@@ -36,11 +35,15 @@ class Twist:
     weremouth: int | None = None  # where the W.E.R.E.M.O.U.T.H. piece is, while it's on the track
     loose: tuple = ()  # racers who move again after every turn, being the W.E.R.E.M.O.U.T.H. themselves
     turnaround: tuple | None = None  # (move that drew it, cards that wait for it): turns the race at the end of the turn
+    printed: object = None  # the track as it was before any card changed it
+    trophies: tuple = Game.TROPHIES
+    seats: tuple | None = None  # in Season Finale's second race: every racer of the first, in seat order
+    others: tuple = ()  # and the ones who aren't in it, as they came in the first
 
     def draw(self, game, move):
         """Draw the race's card for the racer whose move crossed the line, and do what it says."""
         card = game.rng.choice(self.cards)
-        game.twist = replace(self, drawn=(card,))
+        game.twist = replace(self, drawn=(card,), printed=game.track)
         game.log.append(f"{move.racer.name} is first through the twist and draws {CARDS[card].name}.")
         CARDS[card].play(game, move)
 
@@ -94,6 +97,40 @@ class Twist:
             else:
                 lap.add(game.turn_index)
             game.turn_index = (game.turn_index + 1 + self.wave_wand(game, game.current_racer())) % len(game.racers)
+
+    def finale_is_due(self, game):
+        """Whether a race has just ended that Season Finale follows with another. It needs a 1st and a 2nd place."""
+        return (
+            "season-finale" in self.drawn and self.seats is None
+            and game.race_over() and not game.race_cancelled and len(game.finish_order) >= 2
+        )
+
+    def start_finale(self, game):
+        """
+        Have the racers who finished 1st and 2nd race again, for both trophies. The card's
+        note calls this a new race, so they and the track start as new, and only points
+        carry over. To the powers it's a race with two racers. Nobody draws a second card.
+        """
+        game.emit(RaceEndEvent())  # the first race ends like any other, so Gloth gets its points
+        finalists = game.finish_order[:2]
+        others = tuple(racer for racer in game.get_results() if racer not in finalists)
+        for racer, trophy in zip(finalists, self.trophies):
+            racer.points -= trophy
+            racer.start_afresh()
+            racer.position = self.printed.second_corner
+
+        game.start_over(
+            [racer for racer in game.racers if racer in finalists],
+            self.printed,
+            Twist(after=self.after, cards=self.cards, drawn=self.drawn, printed=self.printed,
+                  trophies=(sum(self.trophies), 0), seats=tuple(game.racers), others=others),
+        )
+        game.turn_index = game.racers.index(finalists[0])
+        game.log.append(
+            f"Season Finale: {finalists[0].name} and {finalists[1].name} race again from the second corner, "
+            f"for both trophies."
+        )
+        game.start_race()
 
 
 @dataclass(frozen=True)
@@ -257,6 +294,11 @@ def scrying_pool(game, move):
     game.twist = replace(game.twist, deadly_distance=6)
 
 
+def season_finale(game, move):
+    # Twist.finale_is_due() asks about this card when the race ends.
+    game.log.append("The racers who finish 1st and 2nd will race again.")
+
+
 def time_imp(game, move):
     if is_out(move.racer):
         return
@@ -277,4 +319,5 @@ CARDS = {
     "alchemy-lab": Card("Alchemy Lab", alchemy_lab),
     "curse-wands": Card("Curse Wands", curse_wands),
     "mirror-world": Card("Mirror World", mirror_world),
+    "season-finale": Card("Season Finale", season_finale),
 }

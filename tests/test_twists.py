@@ -1,19 +1,22 @@
 """Rule tests for the Twist cards and Twisty Twirl, with scripted dice."""
 import dataclasses
 import os
+import random
+import re
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from Basics import Track, TrackSpace
-from Events import PowerActivatedEvent
+from Basics import Game, Track, TrackSpace
+from Events import PowerActivatedEvent, StartTurnEvent
 from Twists import CARDS, Twist
 from rl.encoding import HEURISTIC, Encoding
 from rl.race import Race
-from sim import batch, tracks
+from sim import batch, roster, tracks
 from sim.replay import record_game
-from sim.runner import play_game, run_batch
+from sim.runner import play_game, run_batch, setup_game
 from sim.tracks import TrackError, track_from_spec
 from tests.test_second_wind import positions, race
 
@@ -637,6 +640,276 @@ class MirrorWorldTest(unittest.TestCase):
         self.assertEqual(game.twist.weremouth, 23)
 
 
+def into_finale(names, spots, rolls, cards="season-finale", **options):
+    """A race with these cards already drawn, but not played, up to the start of Season Finale's second race."""
+    game, racers = twist_race(cards, names, spots, rolls, **options)
+    game.twist = dataclasses.replace(game.twist, drawn=game.twist.cards, printed=game.track)
+    while game.twist.seats is None:
+        game.take_turn()
+    return game, racers
+
+
+def finale_deck(config, *cards):
+    """The same batch, but these are the only Twist cards, and the twist comes early."""
+    return dataclasses.replace(config, track=dataclasses.replace(
+        config.track, twist=Twist(after=3, cards=("season-finale", *cards))))
+
+
+class SeasonFinaleTest(unittest.TestCase):
+    def test_first_and_second_race_again_from_the_second_corner(self):
+        game, racers = twist_race("season-finale", ["Powerless"] * 3, [12, 26, 27], [2, 4, 3])
+        play(game, 3)
+        self.assertEqual((game.racers, positions(racers)), (racers[1:], [14, 15, 15]))
+        self.assertEqual([(r.finished, r.points) for r in racers], [(False, 0)] * 3)  # the trophies are up for grabs again
+        self.assertIs(game.current_racer(), racers[1])
+        self.assertFalse(game.race_over())
+
+    def test_first_place_goes_first_whatever_their_seat(self):
+        game, racers = into_finale(["Powerless"] * 3, [27, 0, 28], [1, 1, 2, 2])
+        self.assertEqual((game.racers, game.current_racer()), ([racers[0], racers[2]], racers[2]))
+
+    def test_the_winner_takes_both_trophies(self):
+        game, racers = into_finale(["Powerless"] * 3, [14, 26, 27], [1, 4, 3, 1, 6, 1, 6, 1, 3])
+        racers[0].points = 2
+        play(game, 6)
+        self.assertTrue(game.race_over())
+        self.assertEqual([r.points for r in racers], [2, 0, 8])
+        self.assertEqual(game.get_results(), [racers[2], racers[1], racers[0]])
+        self.assertTrue(racers[1].finished)
+
+    def test_the_others_keep_the_places_they_had(self):
+        game, racers = into_finale(["Powerless"] * 5, [20, 24, 26, 27, 9], [1, 1, 4, 3])
+        self.assertEqual(game.get_results()[2:], [racers[1], racers[0], racers[4]])
+        # With more than two places to award, 3rd place is kept too.
+        game, racers = into_finale(["Powerless"] * 4, [27, 26, 25, 1], [3, 4, 5, 1], places=3)
+        self.assertEqual((game.racers, racers[2].finished), (racers[:2], True))
+        self.assertEqual(game.get_results()[2:], [racers[2], racers[3]])
+
+    def test_no_finale_without_a_1st_and_a_2nd_place(self):
+        game, racers = twist_race("season-finale", ["Powerless"] * 2, [12, 26], [2, 4], places=1)
+        play(game, 2)
+        self.assertEqual((game.race_over(), game.twist.seats, racers[1].points), (True, None, 5))
+
+        game, racers = twist_race("season-finale", ["Powerless"] * 3, [12, 26, 0], [2, 4], places=2)
+        game.take_turn()
+        racers[0].eliminated = racers[2].eliminated = True
+        game.take_turn()
+        self.assertEqual((game.race_over(), game.twist.seats, racers[1].points), (True, None, 5))
+
+        game, racers = twist_race("season-finale", ["Powerless", "Spoilsport"], [12, 5], [2])
+        play(game, 2)
+        self.assertEqual((game.race_cancelled, game.twist.seats, racers[1].points), (True, None, 3))
+
+        # Spoilsport calls off the whole race, even after the 1st and 2nd have finished.
+        game, racers = twist_race("season-finale", ["Powerless"] * 3 + ["Spoilsport"], [12, 27, 26, 5], [2, 3, 4], places=3)
+        play(game, 4)
+        self.assertEqual((game.race_cancelled, game.twist.seats, [r.points for r in racers]), (True, None, [0, 5, 3, 3]))
+
+    def test_the_last_racer_left_can_be_in_it(self):
+        game, racers = into_finale(["Powerless"] * 2, [27, 3], [3])
+        self.assertEqual((game.racers, positions(racers)), (racers, [15, 15]))
+
+    def test_it_still_happens_when_the_race_ends_before_the_fans_get_to_it(self):
+        cards = ["fans-demand-chaos", "mirror-world", "season-finale"]
+        game, racers = twist_race(cards, ["Powerless"] * 3, [12, 0, 0], [2])
+        game.take_turn()  # the other two are on the Start, so they finish as the race turns around
+        self.assertEqual((game.racers, positions(racers)), (racers[1:], [16, 15, 15]))
+        self.assertFalse(game.track.turned)
+
+    def test_it_ends_when_a_finalist_is_eliminated(self):
+        game, racers = into_finale(["Powerless"] * 3, [14, 26, 27], [1, 4, 3, 2])
+        racers[1].eliminated = True
+        play(game, 2)
+        self.assertEqual((game.race_over(), [r.points for r in racers]), (True, [0, 0, 8]))
+        self.assertEqual(game.get_results(), [racers[2], racers[1], racers[0]])
+
+    def test_nobody_gets_the_trophies_if_it_is_cancelled(self):
+        game, racers = into_finale(["Spoilsport", "Powerless", "Powerless"], [27, 26, 24], [3, 4])
+        racers[1].position = 20
+        game.take_turn()
+        self.assertEqual((game.race_over(), [r.points for r in racers]), (True, [3, 0, 0]))
+        self.assertEqual(game.twist.seats, tuple(racers))  # and there's no third race
+
+    def test_nepo_baby_starts_on_the_first_corner_and_draws_nothing(self):
+        game, racers = into_finale(["NepoBaby", "Powerless", "Powerless"], [27, 26, 0], [3, 4, 3])
+        self.assertEqual(positions(racers), [12, 15, 0])
+        game.take_turn()
+        self.assertEqual((racers[0].position, game.twist.drawn), (15, ("season-finale",)))
+
+    def test_gloth_gets_points_only_for_races_it_was_in(self):
+        game, racers = into_finale(["Gloth", "Powerless", "Powerless"], [3, 26, 27], [2, 4, 3])
+        self.assertEqual(racers[0].points, 3)
+        racers[1].position = 29
+        game.rng.rolls[:] = [1]
+        game.run_race()
+        self.assertEqual([r.points for r in racers], [3, 8, 0])
+
+    def test_racers_get_their_own_power_back_as_new(self):
+        game, racers = twist_race("season-finale", ["Mush", "Understudy", "Banana"], [0, 0, 0], [3, 4], start=True)
+        game.gain_power(racers[0], roster.lookup("Heckler").make())
+        self.assertEqual([type(p).__name__ for p in racers[1].powers], ["MushPower"])
+        game.twist = dataclasses.replace(game.twist, drawn=game.twist.cards, printed=game.track)
+        racers[0].is_tripped = racers[2].is_tripped = True
+        racers[1].position, racers[2].position = 27, 1
+        game.turn_index = 1
+        play(game, 1)
+        racers[0].position, racers[0].is_tripped = 26, False
+        play(game, 2)
+        self.assertEqual(game.racers, racers[:2])
+        self.assertEqual([[type(p).__name__ for p in r.powers] for r in game.racers], [["MushPower"], ["MushPower"]])
+        self.assertIsNot(racers[0].powers[0], racers[1].powers[0])
+
+    def test_mush_does_not_draw_racers_from_the_first_race(self):
+        game, racers = into_finale(["Heckler", "Mush", "Powerless"], [2, 26, 27], [3, 4, 3], deck=["Heckler", "Banana"])
+        game.rng.rolls[:] = [1]
+        game.take_turn()
+        self.assertEqual([type(p).__name__ for p in racers[1].powers], ["MushPower", "BananaPower"])
+
+    def test_other_cards_end_with_the_first_race(self):
+        for card in CARDS:
+            if card in ("season-finale", "time-imp", "roast-chicken", "fans-demand-chaos"):
+                continue
+            with self.subTest(card=card):
+                config, _ = batch.build_config(games=40, seed=5, track="twisty")
+                deck = finale_deck(config, "fans-demand-chaos", card)
+                finales = 0
+                for number in range(40):
+                    game = setup_game(deck, number)
+                    while game.can_continue() and game.twist.seats is None:
+                        game.take_turn()
+                    if card not in game.twist.drawn or game.twist.seats is None:
+                        continue
+                    finales += 1
+                    self.assertIs(game.track, deck.track)
+                    twist = game.twist
+                    self.assertEqual(
+                        (twist.bonus, twist.deadly_distance, twist.rolls, twist.wands, twist.weremouth, twist.loose, twist.turnaround),
+                        (0, None, None, False, None, (), None))
+                self.assertGreater(finales, 3)
+
+    def test_it_runs_just_like_a_new_race(self):
+        """Nothing is left of the first race: the same two racers and dice in a new game do exactly the same."""
+        config, _ = batch.build_config(games=400, seed=6, track="twisty", include=["second-wind"])
+        config = finale_deck(config, "fans-demand-chaos", "conveyor-belt", "mirror-world", "curse-wands", "alchemy-lab")
+        begun = []
+        start_race = Game.start_race
+
+        def remember(game):
+            if game.twist.seats is not None:
+                begun.append((game.rng.getstate(), len(game.log), [r.points for r in game.racers], game.turn_index))
+            start_race(game)
+
+        finales = 0
+        for number in range(400):
+            begun.clear()
+            with mock.patch.object(Game, "start_race", remember):
+                game = setup_game(config, number)
+                game.run_race()
+            if not begun or not game.race_over():
+                continue
+            finales += 1
+            [(dice, line, points, first)] = begun
+            rng = random.Random()
+            rng.setstate(dice)
+            racers = [roster.lookup(r.name).make() for r in game.racers]
+            new = Game(racers, dataclasses.replace(config.track, twist=game.twist), rng=rng, deck=game.deck)
+            for racer, had in zip(racers, points):
+                racer.points, racer.position = had, 15
+            new.turn_index = first
+            new.run_race()
+            self.assertEqual([re.sub(r"^Turn \d+", "Turn", text) for text in game.log[line:]],
+                             [re.sub(r"^Turn \d+", "Turn", text) for text in new.log])
+            self.assertEqual([(r.points, r.position, r.finished, r.eliminated) for r in game.racers],
+                             [(r.points, r.position, r.finished, r.eliminated) for r in racers])
+        self.assertGreater(finales, 80)
+
+    def test_every_racer_gets_through_one(self):
+        config, _ = batch.build_config(games=1, seed=2, track="twisty", include=["second-wind"])
+        for entry in config.pool:
+            with self.subTest(racer=entry.name):
+                pair = finale_deck(batch.build_config(
+                    games=30, seed=2, track="twisty", players=3, include=["second-wind"], focus=[entry.name])[0])
+                finals = 0
+                for number in range(30):
+                    game = setup_game(pair, number, keep_log=False)
+                    game.run_race()
+                    finals += entry.name in [r.name for r in game.racers] and game.twist.seats is not None
+                self.assertGreater(finals, 0)
+
+    def test_records_cover_everyone(self):
+        config = finale_deck(batch.build_config(games=60, seed=3, track="twisty")[0])
+        for number in range(60):
+            racers = play_game(config, number)["racers"]
+            self.assertEqual([r["seat"] for r in racers], list(range(1, 8)))
+            self.assertEqual(sorted(r["place"] for r in racers), list(range(1, 8)))
+            self.assertLessEqual(sum(r["finished"] and r["place"] == 1 for r in racers), 1)
+
+    def test_whoever_was_listening_still_is(self):
+        heard = []
+        game, _ = twist_race("season-finale", ["Powerless"] * 2, [12, 27], [2, 3, 1])
+        game.event_bus.on(StartTurnEvent, lambda game, event: heard.append(event.racer.name), always=True)
+        play(game, 3)
+        self.assertEqual(len(heard), 3)
+
+    def test_replays_show_both_races(self):
+        config = finale_deck(batch.build_config(
+            games=80, seed=3, track="twisty", include=["second-wind"], focus=["CrossingGuard"])[0], "mirror-world", "fans-demand-chaos")
+        crosswalks, turned = set(), 0
+        for number in range(80):
+            replay = record_game(config, number)
+            self.assertEqual((len(replay["racers"]), len(replay["results"]), replay["crosswalk"]), (7, 7, 27))
+            at = next((i for i, frame in enumerate(replay["frames"]) if frame["text"].startswith("Season Finale:")), None)
+            if at is None:
+                continue
+            before, start, end = replay["frames"][at - 1], replay["frames"][at], replay["frames"][-1]
+            self.assertNotIn("watching", before["status"])
+            finalists = [seat for seat, status in enumerate(start["status"]) if status != "watching"]
+            self.assertEqual(sorted(before["finish_order"][:2]), finalists)
+            self.assertEqual([start["positions"][seat] for seat in finalists], [15, 15])
+            self.assertNotIn("turned", start)
+            turned += "turned" in before
+            self.assertEqual({r["seat"] for r in replay["results"][:2]}, set(finalists))
+            self.assertEqual([r["points"] for r in sorted(replay["results"], key=lambda r: r["seat"])], end["points"])
+            guard = next(r["seat"] - 1 for r in replay["racers"] if r["name"] == "CrossingGuard")
+            crosswalks.add((guard in finalists, end["crosswalk"]))
+        self.assertEqual(crosswalks, {(True, 27), (False, None)})
+        self.assertGreater(turned, 0)
+
+    def test_agents_play_the_same_game(self):
+        config = finale_deck(batch.build_config(games=300, seed=9, track="twisty", include=["second-wind"])[0])
+        paused = Race(config)
+        chosen = 0
+        for number in range(300):
+            paused.reset(number)
+            rewards = [0] * 7
+            while not paused.over:
+                chosen += paused.game.twist.seats is not None
+                paused.step(HEURISTIC)
+                rewards = [a + b for a, b in zip(rewards, paused.take_rewards())]
+            expected = [(r["name"], r["points"], r["finished"]) for r in play_game(config, number)["racers"]]
+            self.assertEqual([(r.name, r.points, r.finished) for r in paused.game.seats], expected)
+            if any(rewards):  # a race can end without a choice
+                self.assertEqual(rewards, [r.points for r in paused.game.seats])
+        self.assertGreater(chosen, 100)
+
+    def test_agents_see_who_is_in_it(self):
+        game, racers = into_finale(["Powerless", "Soulmate", "Powerless"], [3, 26, 27], [2, 4, 3])
+        racers[0].powers = [roster.lookup("Soulmate").make().powers[0]]
+        racers[0].powers[0].soulmate = racers[1]  # left over from the first race
+        encoding = Encoding(game.track, 3)
+        names = encoding.feature_names()
+        seen = dict(zip(names, encoding.observe(game, 1, "ride", 0)[0], strict=True))
+        self.assertEqual(seen["Season Finale's second race"], 1)
+        self.assertEqual([seen[f"racer +{i}: eliminated"] for i in range(3)], [0, 0, 1])
+        self.assertAlmostEqual(seen["racers still in"], 2 / 3, places=5)
+        self.assertEqual(seen["racer +0: position"], 0.5)
+        self.assertEqual(seen["racer +0: their turn"], 1)
+        self.assertEqual([seen[f"racer +{i}: attached"] for i in range(3)], [0, 1, 0])  # only the finalist's own soulmate
+        # Racers keep their seat numbers, so an action means the same racer as before.
+        self.assertEqual(encoding.actions(game, 1, "hypnotize", [None, racers[2]]), {0: None, 8: racers[2]})
+        self.assertEqual(encoding.actions(game, 2, "hypnotize", [None, racers[1]]), {0: None, 9: racers[1]})
+
+
 class TwistFileTest(unittest.TestCase):
     def spec(self, twist):
         return {"name": "Test", "length": 30, "twist": twist}
@@ -676,6 +949,7 @@ class TwistyTwirlTest(unittest.TestCase):
     #   Randomness Ceased, when every lap comes out the same
     #   the Conveyor Belt with Stickler, as nobody can move just 1 or 2 to finish exactly
     #   a crowd next to Stunner
+    #   Season Finale with a power the built-in play uses every turn, such as two Flip Flops swapping places
     MAX_DEADLOCKS = 10  # in 1,500 races; 1 or 2 is usual
 
     def test_every_card_gets_drawn(self):
@@ -752,7 +1026,7 @@ class TwistyTwirlTest(unittest.TestCase):
             while not paused.over:
                 paused.step(HEURISTIC)
             expected = [(r["name"], r["points"], r["finished"]) for r in play_game(config, number)["racers"]]
-            self.assertEqual([(r.name, r.points, r.finished) for r in paused.game.racers], expected)
+            self.assertEqual([(r.name, r.points, r.finished) for r in paused.game.seats], expected)
 
     def test_agents_see_the_cards(self):
         game, racers = twist_race(["fans-demand-chaos", "pinata", "randomness-ceased", "time-imp"],
@@ -778,10 +1052,10 @@ class TwistyTwirlTest(unittest.TestCase):
             self.assertAlmostEqual(seen["W.E.R.E.M.O.U.T.H. position"], position, places=5)
             if not on_track:
                 game.take_turn()
-        # An agent trained with a deck from before this card still fits it.
-        deck = tuple(CARDS)[:8]
-        old = Encoding(dataclasses.replace(game.track, twist=Twist(after=13, cards=deck)), 7)
-        self.assertEqual(old.num_features, Encoding(tracks.lookup("whirly"), 7).num_features + 8 + 7)
+        # An agent trained with a deck from before this card, or before Season Finale, still fits it.
+        for cards, extra in ((8, 0), (11, 2)):
+            old = Encoding(dataclasses.replace(game.track, twist=Twist(after=13, cards=tuple(CARDS)[:cards])), 7)
+            self.assertEqual(old.num_features, Encoding(tracks.lookup("whirly"), 7).num_features + cards + 7 + extra)
 
     def test_agents_for_other_tracks_see_what_they_did(self):
         plain = Encoding(tracks.lookup("whirly"), 5)
@@ -799,7 +1073,7 @@ class TwistyTwirlTest(unittest.TestCase):
                     stuck = [r["name"] for r in record["racers"] if not (r["finished"] or r["eliminated"])]
                     twists = record_game(config, record["game"])["frames"][-1]["twists"]
                     self.assertTrue(
-                        "Randomness Ceased" in twists or "Stunner" in stuck
+                        "Randomness Ceased" in twists or "Season Finale" in twists or "Stunner" in stuck
                         or ("The Conveyor Belt" in twists and "Stickler" in stuck), record)
         self.assertLessEqual(deadlocks, self.MAX_DEADLOCKS)
 

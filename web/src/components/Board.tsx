@@ -21,7 +21,7 @@ export function Token({ name, seat, size = 22 }: { name: string; seat: number; s
 export function Board({
   layout: printed,
   track,
-  crosswalk,
+  crosswalk: firstCrosswalk,
   racers,
   state,
   actor,
@@ -34,6 +34,7 @@ export function Board({
   actor: number | null;
 }) {
   const turned = state.turned ?? false;
+  const crosswalk = state.crosswalk === undefined ? firstCrosswalk : state.crosswalk;
   const layout = useMemo(() => (turned ? turnedAround(printed) : printed), [printed, turned]);
   const twist = useMemo(() => (track.twist ? twistMark(printed, track.twist.after) : null), [printed, track]);
   const monster = state.weremouth === undefined ? null : state.weremouth === 0 ? layout.start : layout.cell(state.weremouth);
@@ -83,6 +84,7 @@ export function Board({
       {racers.map((racer, seat) => {
         const { x, y, scale } = placed[seat];
         const status = state.status[seat];
+        if (status === "watching") return null;
         return (
           <g
             key={seat}
