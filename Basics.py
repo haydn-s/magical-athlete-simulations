@@ -168,6 +168,7 @@ class NoLog(list):
 
 @dataclass
 class Game:
+    TROPHIES = (5, 3)  # points for 1st and 2nd place
     MAX_TURNS = 1000  # a race still going by then is stuck
     MAX_REPEATED_EXTRA_TURNS = 10  # extra turns for one racer with everyone exactly where they were
 
@@ -213,6 +214,31 @@ class Game:
         self.deck = deck  # roster entries a racer card can be drawn from; see draw_racer()
         self.drawn = ()  # names of the ones drawn so far
         self.twist = track.twist  # and what its cards have done; replaced, never changed
+
+    def start_over(self, racers, track, twist):
+        """
+        Set up another race in this game. It runs the setup above again, so that nothing is
+        left of the last race but the log, the turn count, and whoever is choosing or
+        listening without being a racer's power or a card.
+        """
+        log, decider, twist_type = self.log, self.decider, type(self.twist)
+        others = [
+            (event_type, listener) for event_type, listeners in self.event_bus.listeners.items()
+            for listener in listeners
+            if not isinstance(getattr(listener[1], "__self__", None), (Power, twist_type))
+        ]
+        self.__init__(racers, track, self.rng, self.places_to_award, self.keep_log, self.deck)
+        self.log, self.decider, self.twist = log, decider, twist
+        for event_type, (priority, callback, always) in others:
+            self.event_bus.on(event_type, callback, priority, always)
+
+    @property
+    def seats(self):
+        """
+        Every racer in the game, in seat order. That's self.racers, except in Season Finale's
+        second race, which only two of them are in.
+        """
+        return self.racers if self.twist is None or self.twist.seats is None else self.twist.seats
 
     def holders(self, power_type):
         """
@@ -441,10 +467,9 @@ class Game:
         if racer not in self.finish_order:
             self.finish_order.append(racer)
 
-        if len(self.finish_order) == 1:
-            racer.points += 5
-        if len(self.finish_order) == 2:
-            racer.points += 3
+        trophies = self.TROPHIES if self.twist is None else self.twist.trophies
+        if len(self.finish_order) <= len(trophies):
+            racer.points += trophies[len(self.finish_order) - 1]
 
         self.log.append(
             f"{racer.name} finishes in place {len(self.finish_order)}!"
@@ -928,7 +953,10 @@ class Game:
             self.twist.after_turn(self)
 
         self.turn_number += 1
-        self.advance_turn_order()
+        if self.twist is not None and self.twist.finale_is_due(self):
+            self.twist.start_finale(self)
+        else:
+            self.advance_turn_order()
 
     def race_over(self):
         if self.race_cancelled:
@@ -985,6 +1013,10 @@ class Game:
         eliminated.sort(key=lambda r: r.position, reverse=True)
         results.extend(eliminated)
 
+        # Racers who weren't in Season Finale's second race, as they came in the first
+        if self.twist is not None:
+            results.extend(self.twist.others)
+
         return results
     
     def register_powers(self):
@@ -1001,6 +1033,8 @@ class Game:
         reach the new power, and a turn can still be taken back (see rl.race.Checkpoint).
         """
         gained = [type(power)(racer) for power in source.powers[:1]]
+        if instead:
+            racer.swapped_powers = racer.powers
         racer.powers = gained if instead else racer.powers + gained
         swapped = len(source.powers) == 1 and source.power_from is not None
         racer.power_from = source.power_from if swapped else source.identifier
@@ -1012,8 +1046,8 @@ class Game:
             power.register(self.event_bus)
 
     def draw_racer(self):
-        """Draw the card of a racer that isn't in this race, or None if there are none left."""
-        taken = {racer.name for racer in self.racers}.union(self.drawn)
+        """Draw the card of a racer that isn't in this game, or None if there are none left."""
+        taken = {racer.name for racer in self.seats}.union(self.drawn)
         cards = [entry for entry in self.deck if entry.name not in taken]
         if not cards:
             return None

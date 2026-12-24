@@ -184,9 +184,11 @@ function ReplayView({ runId, title, total, replay }: { runId: string; title: str
           <Card
             title="Standings"
             note={
-              state.twists?.length
-                ? `Twist cards in play: ${state.twists.join(", ")}.`
-                : "Where every racer is at this point in the game."
+              state.status.includes("watching")
+                ? "Season Finale: 1st and 2nd place race again. Any other Twist cards are done."
+                : state.twists?.length
+                  ? `Twist cards in play: ${state.twists.join(", ")}.`
+                  : "Where every racer is at this point in the game."
             }
           >
             <ol className="standings">

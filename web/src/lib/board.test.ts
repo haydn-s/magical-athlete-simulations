@@ -92,6 +92,13 @@ describe("tokens", () => {
     expect(placed[3].x).toBeLessThan(placed[1].x); // the winner comes first
   });
 
+  it("leaves room for no one but the finalists in Season Finale's second race", () => {
+    const layout = boardLayout(30);
+    const alone = placeTokens(layout, [{ position: 15, status: "" }], []);
+    const placed = placeTokens(layout, [{ position: 15, status: "" }, { position: 15, status: "watching" }], []);
+    expect(placed[0]).toEqual(alone[0]);
+  });
+
   it("makes two-letter initials", () => {
     expect(["BabaYaga", "M.O.U.T.H.", "Oddball", "HighFive"].map(initials)).toEqual(["BY", "MO", "Od", "HF"]);
   });
@@ -140,5 +147,6 @@ describe("replay steps", () => {
     expect(describeRacer(s, 0, 30)).toBe("tripped on 14");
     expect(describeRacer(s, 1, 30)).toBe("finished 1st");
     expect(describeRacer(state(), 0, 30)).toBe("at the start");
+    expect(describeRacer(state({ positions: [14, 15], status: ["watching", ""] }), 0, 30)).toBe("not in the finale");
   });
 });

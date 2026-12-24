@@ -62,9 +62,8 @@ python -m sim run -n 50000 --track whirly --include second-wind
 `--include second-wind` adds them to the standard pool, and `--only second-wind`
 races them alone. In the viewer's New run form, use **Add Second Wind**.
 
-| Not in yet | Why |
+| Left out | Why |
 | --- | --- |
-| Season Finale | the hardest Twist card, still to come: it's a second race |
 | Swap Meet | a Twist card about a player's other racers |
 | Re-Runner, Switcharoo | only matter across several races or players |
 
@@ -105,7 +104,7 @@ Things to know when reading results:
   Stunner can move (with Gunk and The Hose, say), or because the only racer left has
   Hare's power, which never moves alone in the lead. They're reported as stalled.
 
-On Twisty Twirl, the first move from space 13 to 14 draws one of 11 Twist cards. The
+On Twisty Twirl, the first move from space 13 to 14 draws one of 12 Twist cards. The
 layout comes from magsim and hasn't been checked against a printed board. Where the
 cards leave room, the simulator plays them like this:
 
@@ -128,10 +127,20 @@ cards leave room, the simulator plays them like this:
 - **Curse Wands:** racers who are out also roll, but no racer's power changes those rolls.
   An extra turn, such as Genius's, comes before the wand. When the wands keep coming
   back to the same racers and nobody moves, play passes on.
+- **Season Finale:** when the race ends, 1st and 2nd place race again from the second
+  corner. The winner gets both trophies (8 points) and counts as the winner in the
+  results, and the loser is 2nd. Everyone else keeps their place and points.
+  - It's a new race, so powers start fresh. Mush loses the ones it gained, Sisyphus takes
+    4 new chips and Nepo Baby starts on the first corner.
+  - The track is cleared, so the Fans' other card ends with the first race.
+  - There's no finale if fewer than two racers get a place or Spoilsport cancels the
+    race. If Spoilsport cancels the finale, nobody gets the trophies.
+  - A finalist who's eliminated in the finale places 2nd, but counts as eliminated and not
+    as a top-2 finish.
 - **When only one racer is left,** the race ends and they get the next place, as the
   Second Wind rulebook says. That's only on tracks with a twist, so that results on the
   others stay the same.
-- About 1 race in 900 with the expansion's racers ends in a deadlock, mostly because
+- About 1 race in 1,000 with the expansion's racers ends in a deadlock, mostly because
   Randomness Ceased repeats the same lap forever. The places left score nothing.
 
 ### Investigating one game

@@ -30,6 +30,15 @@ def racer_status(racer):
     return ""
 
 
+def crosswalk_of(racers):
+    """The space a Crossing Guard among these racers has marked, or None."""
+    return next(
+        (p.crosswalk_position for r in racers for p in r.powers
+         if isinstance(p, CrossingGuardPower) and p.crosswalk_position is not None),
+        None,
+    )
+
+
 class _RecordingLog(list):
     def __init__(self, recorder):
         super().__init__()
@@ -45,6 +54,7 @@ class Recorder:
         self.game = game
         self.track = game.track
         self.left_before = set()  # seats eliminated before Mirror World turned the race around
+        self.crosswalk = None  # as it was numbered before that, and in the first race if there are two
         self.actor = None
         self.frames = []
         # Not a power, so Null must never switch it off: always=True.
@@ -52,18 +62,26 @@ class Recorder:
         game.log = _RecordingLog(self)
 
     def _start_turn(self, game, event):
-        self.actor = next(i for i, r in enumerate(game.racers) if r is event.racer)
+        self.actor = next(i for i, r in enumerate(game.seats) if r is event.racer)
 
     def state(self):
         game = self.game
-        seat_of = {id(r): i for i, r in enumerate(game.racers)}
+        seat_of = {id(r): i for i, r in enumerate(game.seats)}
         state = {
-            "positions": [r.position for r in game.racers],
-            "status": [racer_status(r) for r in game.racers],
-            "points": [r.points for r in game.racers],
+            "positions": [r.position for r in game.seats],
+            "status": [racer_status(r) for r in game.seats],
+            "points": [r.points for r in game.seats],
             "finish_order": [seat_of[id(r)] for r in game.finish_order],
             "bombs": sorted(game.bombs),
         }
+        finale = game.seats is not game.racers
+        crosswalk = crosswalk_of(game.racers)
+        if finale:  # a new race, with its own crosswalk or none
+            state["crosswalk"] = crosswalk
+            for racer in game.twist.others:
+                state["status"][seat_of[id(racer)]] = "watching"
+        elif crosswalk is not None:
+            self.crosswalk = game.track.length - crosswalk if game.track.turned else crosswalk
         if game.twist is not None:
             state["twists"] = [CARDS[card].name for card in game.twist.drawn]
             if game.track is not self.track:  # a card changed the board
@@ -76,7 +94,7 @@ class Recorder:
                 for seat in self.left_before:
                     state["positions"][seat] = game.track.length - state["positions"][seat]
             else:
-                self.left_before = {seat for seat, r in enumerate(game.racers) if r.eliminated}
+                self.left_before = {seat for seat, r in enumerate(game.seats) if r.eliminated}
         return state
 
     def snapshot(self, text):
@@ -97,21 +115,14 @@ def record_game(config, index):
             error = f"{type(exc).__name__}: {exc}"
             results = game.get_results()
 
-    seat_of = {id(r): i for i, r in enumerate(game.racers)}
-    crosswalk = next(
-        (p.crosswalk_position for r in game.racers for p in r.powers
-         if isinstance(p, CrossingGuardPower) and p.crosswalk_position is not None),
-        None,
-    )
-    if crosswalk is not None and game.track.turned:
-        crosswalk = game.track.length - crosswalk  # as it was numbered at the start
+    seat_of = {id(r): i for i, r in enumerate(game.seats)}
     return {
         "game": index,
         "seed": config.seed,
         "track": track_to_json(config.track),
         "places_to_award": config.places_to_award,
-        "racers": [{"name": r.name, "seat": seat} for seat, r in enumerate(game.racers, 1)],
-        "crosswalk": crosswalk,
+        "racers": [{"name": r.name, "seat": seat} for seat, r in enumerate(game.seats, 1)],
+        "crosswalk": recorder.crosswalk,
         "initial": initial,
         "frames": recorder.frames,
         "results": [

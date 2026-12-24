@@ -87,7 +87,7 @@ def play_game(config, index):
         results = game.run_race()
     except Exception as exc:
         record["error"] = f"{type(exc).__name__}: {exc}"
-        record["racers"] = [{"name": r.name, "seat": seat} for seat, r in enumerate(game.racers, 1)]
+        record["racers"] = [{"name": r.name, "seat": seat} for seat, r in enumerate(game.seats, 1)]
         return record
 
     place = {id(r): p for p, r in enumerate(results, 1)}
@@ -103,7 +103,7 @@ def play_game(config, index):
             "finished": r.finished,
             "eliminated": r.eliminated,
         }
-        for seat, r in enumerate(game.racers, 1)
+        for seat, r in enumerate(game.seats, 1)
     ]
     return record
 

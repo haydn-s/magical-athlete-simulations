@@ -143,7 +143,7 @@ class Race:
 
     @property
     def points(self):
-        return [racer.points for racer in self.game.racers]
+        return [racer.points for racer in self.game.seats]
 
     def step(self, action):
         """Answer the current choice, then run to the next one or the end of the race."""

@@ -7,7 +7,7 @@ Created on Mon Jun  8 10:57:36 2026
 """
 
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 
 @dataclass(eq=False)  # racers are only ever equal to themselves, and that's much faster to check
@@ -22,6 +22,7 @@ class Racer:
     points: int = 0
     virus_skip_main_turn: bool = False
     power_from: int | None = None  # identifier of the racer whose power it gained last
+    swapped_powers: list | None = None  # its own, if it has swapped them for another racer's
 
     def has_power(self, power_type):
         for power in self.powers:
@@ -35,6 +36,14 @@ class Racer:
                 return power
 
         return None
+
+    def start_afresh(self):
+        """Get ready for another race, as new apart from the points."""
+        own = self.powers[:1] if self.swapped_powers is None else self.swapped_powers
+        self.powers = [type(power)(self) for power in own]
+        for f in fields(Racer):
+            if f.name not in ("name", "identifier", "powers", "points"):
+                setattr(self, f.name, f.default)
 
 class Alchemist(Racer):
     def __init__(self, name, identifier):
