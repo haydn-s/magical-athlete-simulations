@@ -11,7 +11,7 @@ import argparse
 import math
 import random
 
-from rl.encoding import HEURISTIC, RANDOM
+from rl.evaluate import PLAYERS, play
 from rl.vector import make
 
 
@@ -114,26 +114,6 @@ def train(env, policy, races, rng, batch_size=1024):
             batch = []
 
 
-def evaluate(env, races, choose):
-    """Average points per race. `choose(row, feature_rows, mask_rows)` returns an action."""
-    env.reset()
-    seats = env.seat.tolist()
-    quota = [max(1, races // env.num_envs)] * env.num_envs  # the same races for everyone, whatever their length
-    total = finished = 0
-    while any(quota):
-        feature_rows = env.features.cast("B").cast("f").tolist()
-        mask_rows = env.mask.cast("B").tolist()
-        env.step([choose(row, feature_rows, mask_rows) for row in range(env.num_envs)])
-        for row, left in enumerate(quota):
-            if left:
-                total += env.rewards[row, seats[row]]
-                if env.done[row]:
-                    quota[row] -= 1
-                    finished += 1
-        seats = env.seat.tolist()
-    return total / finished
-
-
 def run(racer="Magician", races=30000, num_envs=512, num_workers=None, track="wild", rate=0.1, test_races=20480):
     """Points per race for random play, the learned policy and the built-in logic."""
     scores = {}
@@ -141,16 +121,21 @@ def run(racer="Magician", races=30000, num_envs=512, num_workers=None, track="wi
         policy = LinearPolicy(env.num_features, rate)
         train(env, policy, races, random.Random(0))
 
-    def best(row, feature_rows, mask_rows):
-        kind, legal, features = read_choice(env, row, feature_rows, mask_rows)
-        chances = policy.probabilities(kind, legal, features)
-        return legal[chances.index(max(chances))]
+    def best(env):
+        feature_rows = env.features.cast("B").cast("f").tolist()
+        mask_rows = env.mask.cast("B").tolist()
+        picks = []
+        for row in range(env.num_envs):
+            kind, legal, features = read_choice(env, row, feature_rows, mask_rows)
+            chances = policy.probabilities(kind, legal, features)
+            picks.append(legal[chances.index(max(chances))])
+        return picks
 
     # New races, not the ones it trained on, and the same ones for each player.
+    races_each = max(1, test_races // num_envs)
     with make(num_envs, num_workers, "focus", track=track, focus=[racer], seed=2) as env:
-        for name, fixed in (("random", RANDOM), ("built-in", HEURISTIC)):
-            scores[name] = evaluate(env, test_races, lambda row, f, m, fixed=fixed: fixed)
-        scores["learned"] = evaluate(env, test_races, best)
+        for name, player in (*PLAYERS.items(), ("learned", best)):
+            scores[name] = sum(map(sum, play(env, player, races_each))) / (num_envs * races_each)
     return scores
 
 
