@@ -15,7 +15,7 @@ against the standard racers.
 | `rl/` | Training environment for reinforcement learning, on the same engine |
 
 The simulator needs Python 3.10+ and the standard library only. The results viewer
-also needs Node.js 22.12 or newer.
+also needs Node.js 22.12 or newer, and training agents needs PyTorch.
 
 ## Running simulations
 
@@ -352,7 +352,7 @@ if __name__ == "__main__":  # needed, because workers are separate processes
   of workers.
 - **One race at a time**, for search or debugging: `rl.Race`.
 
-`rl/` itself needs only the standard library. The arrays use Python's buffer
+The environment itself needs only the standard library. The arrays use Python's buffer
 protocol, which is how numpy and torch can read them without copying.
 
 ```bash
@@ -366,6 +366,42 @@ M5 Pro it's about 20,000 choices a second per worker, and 200,000 with 17 worker
 To give a new racer a choice, ask for it with `game.decide(...)` in its power, and add
 any new kind of choice to the end of `KINDS` in `rl/encoding.py`.
 
+### Training an agent
+
+One network learns to play every standard racer on Wild Wilds, mostly by playing
+against itself. This needs Python 3.11 or newer and PyTorch, which is best kept in an
+environment of its own:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r rl/requirements.txt
+```
+
+Then train an agent, and score it:
+
+```bash
+.venv/bin/python -m rl.train agents/wild.pt --minutes 10
+.venv/bin/python -m rl.evaluate agents/wild.pt
+```
+
+Ten minutes on an 18-core Apple M5 Pro (77 million choices) gave an agent that scores 0.20
+points a race more than the built-in logic, ±0.01.
+
+- **Saving and resuming.** It saves once a minute and when it stops, and Ctrl-C stops it
+  early. `--resume` trains the same agent further, on new races.
+- **Is it getting better?** In a quarter of the practice races, the built-in logic plays
+  every other seat. `Gap` is how many more points a race the agent scores than the
+  built-in logic there. It covers all 54 racers and the agent is still trying things out,
+  so use the scorecard to judge it.
+- **What holds it back.** Simulating and learning happen at the same time. The last lines
+  say which one the other waits for.
+- **When racers change.** An agent only plays with the racers, track and inputs it was
+  trained with, and anything else is refused with a message. A racer whose power changes
+  but keeps its name isn't noticed, so train again after changing one.
+
+`rl/agent.py` holds the network and saved agents, and `rl/trainer.py` the learning method
+(PPO) and its settings.
+
 ### Scoring a player
 
 ```bash
@@ -374,8 +410,8 @@ python -m rl.evaluate random
 
 shows how many points a race a player gains or loses against the built-in logic. For
 each racer, both play it in the same 20,000 races on Wild Wilds, with the built-in logic
-playing everyone else. `random` and `built-in` are the players so far. `built-in` ties
-with itself, which is a quick check that the comparison is fair.
+playing everyone else. A player is `random`, `built-in` or a saved agent's file.
+`built-in` ties with itself, which is a quick check that the comparison is fair.
 
 - **Which racers.** By default, the 17 standard racers whose own power gives them several
   choices a race. The other 37 mostly choose only when a Dicemonger offers a reroll.
@@ -383,8 +419,8 @@ with itself, which is a quick check that the comparison is fair.
 - **How sure it is.** Random play averages 0.60 points a race less than the built-in
   logic, ±0.01. One racer's gap is good to about ±0.03. That takes about 2 minutes on an
   18-core Apple M5 Pro. `--races 5000` takes about 40 seconds and doubles the margins.
-- **Which races.** Always the same ones, from `TEST_SEED` in `rl/evaluate.py`. Don't train
-  with that seed, or an agent is scored on races it has practised.
+- **Which races.** Always the same ones, from `TEST_SEED` in `rl/evaluate.py`. The trainer
+  refuses that seed, so an agent is never scored on races it has practised.
 - Races where the racer has nothing to choose are left out, so points differ a little from
   `python -m sim run`.
 
@@ -500,6 +536,9 @@ the harness, not racer mechanics:
   agent that learns to beat random play
 - the scorecard: the same races for every player, points that match the batch, margins of
   error, and that its racers are still the ones with choices to make
+- the trainer: points credited to the right choices, legal moves only, saved agents that
+  play the same and can train further, and a short run that beats random play (runs once
+  PyTorch is installed)
 - an end-to-end test of `python -m sim serve` (runs once `web/dist` is built)
 
 The viewer's own tests run with `npm test` in `web/`.
@@ -511,6 +550,7 @@ The viewer's own tests run with `npm test` in `web/`.
 | Job | Checks |
 | --- | --- |
 | Python 3.10 / 3.12 / 3.14 | the unit tests, plus a CLI smoke run of `run`, `replay` and `compare` |
+| Training | the trainer's tests, with PyTorch |
 | Web app | `npm ci`, typecheck, unit tests and production build. The built viewer is uploaded as the `results-viewer` artifact (kept 14 days). |
 | End-to-end | the real `python -m sim serve` with that build: load the app, start a run through the API, read its results back |
 
@@ -531,9 +571,10 @@ gh api -X PUT repos/haydn-s/magical-athlete-simulations/branches/main/protection
 ### Dependency updates
 
 Dependabot (`.github/dependabot.yml`) opens a grouped PR each Monday for web app
-packages and for GitHub Actions versions. CI runs on each one, so a green PR is
+packages, PyTorch and GitHub Actions versions. CI runs on each one, so a green PR is
 safe to merge. Major version bumps get their own PRs. `@types/node` stays on
-Node 24's major version to match CI. The simulator itself has no dependencies.
+Node 24's major version to match CI. PyTorch, for training agents, is the only Python
+dependency.
 
 ### Releases
 

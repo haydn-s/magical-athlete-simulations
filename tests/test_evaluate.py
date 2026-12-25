@@ -94,9 +94,24 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(rows, {name: ["+0.000", "0.000"] for name in ("Legs", "Magician", "Average")})
 
     def test_mistakes_get_a_readable_message(self):
+        result = self.run_scorecard("best")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, "error: There's no player called 'best'. Pick built-in or random, or a saved agent's file.\n")
         result = self.run_scorecard("random", "--racers", "Magican")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stderr, "error: Unknown racer 'Magican'. Did you mean: Magician?\n")
+
+    def test_only_agents_need_pytorch(self):
+        without = "import sys, runpy; sys.modules['torch'] = None; sys.argv = sys.argv[1:]; runpy.run_module(sys.argv[0], run_name='__main__')"
+        for args in (["rl.train", "agents/new.pt"], ["rl.evaluate", __file__]):
+            result = subprocess.run([sys.executable, "-c", without, *args], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertRegex(result.stderr, r'\Aerror: .* PyTorch\. See "Training an agent" in README\.md\.\n\Z')
+
+    def test_simulation_workers_never_load_pytorch(self):
+        # Each one loads the file that was run. PyTorch would take a second and 200 MB in every worker.
+        check = "import sys, rl.train, rl.evaluate; sys.exit('torch' in sys.modules)"
+        self.assertEqual(subprocess.run([sys.executable, "-c", check], cwd=ROOT).returncode, 0)
 
 
 if __name__ == "__main__":

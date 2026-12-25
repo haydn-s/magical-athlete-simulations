@@ -1,0 +1,3 @@
+# Only for training agents and playing with them (Python 3.11 or newer).
+# Everything else runs on the standard library.
+torch==2.16.0
