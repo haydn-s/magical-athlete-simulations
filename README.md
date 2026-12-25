@@ -366,6 +366,28 @@ M5 Pro it's about 20,000 choices a second per worker, and 200,000 with 17 worker
 To give a new racer a choice, ask for it with `game.decide(...)` in its power, and add
 any new kind of choice to the end of `KINDS` in `rl/encoding.py`.
 
+### Scoring a player
+
+```bash
+python -m rl.evaluate random
+```
+
+shows how many points a race a player gains or loses against the built-in logic. For
+each racer, both play it in the same 20,000 races on Wild Wilds, with the built-in logic
+playing everyone else. `random` and `built-in` are the players so far. `built-in` ties
+with itself, which is a quick check that the comparison is fair.
+
+- **Which racers.** By default, the 17 standard racers whose own power gives them several
+  choices a race. The other 37 mostly choose only when a Dicemonger offers a reroll.
+  Pick your own with `--racers Magician Legs`.
+- **How sure it is.** Random play averages 0.60 points a race less than the built-in
+  logic, ±0.01. One racer's gap is good to about ±0.03. That takes about 2 minutes on an
+  18-core Apple M5 Pro. `--races 5000` takes about 40 seconds and doubles the margins.
+- **Which races.** Always the same ones, from `TEST_SEED` in `rl/evaluate.py`. Don't train
+  with that seed, or an agent is scored on races it has practised.
+- Races where the racer has nothing to choose are left out, so points differ a little from
+  `python -m sim run`.
+
 ## Results files
 
 | File | Contents |
@@ -476,6 +498,8 @@ the harness, not racer mechanics:
 - the training environment: the same races as the batch, turns that pause and replay
   without changing anything, the same results with any number of workers, and an
   agent that learns to beat random play
+- the scorecard: the same races for every player, points that match the batch, margins of
+  error, and that its racers are still the ones with choices to make
 - an end-to-end test of `python -m sim serve` (runs once `web/dist` is built)
 
 The viewer's own tests run with `npm test` in `web/`.
