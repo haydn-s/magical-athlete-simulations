@@ -1,6 +1,6 @@
 # Weekly dependency updates, grouped so each week is at most a couple of PRs.
-# CI runs on every one, so a green PR is safe to merge. The Python code has no
-# dependencies (standard library only), so only the web app and Actions are listed.
+# CI runs on every one, so a green PR is safe to merge. The only Python dependency is
+# PyTorch, for training agents (rl/requirements.txt).
 version: 2
 updates:
   - package-ecosystem: npm
@@ -17,6 +17,12 @@ updates:
       # Node's type definitions should match the Node version CI runs (24).
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: pip
+    directory: /rl
+    schedule:
+      interval: weekly
+      day: monday
 
   - package-ecosystem: github-actions
     directory: /

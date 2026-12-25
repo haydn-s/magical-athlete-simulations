@@ -2,6 +2,7 @@
 A scorecard: how many more points a player scores than the built-in logic.
 
     python -m rl.evaluate random
+    python -m rl.evaluate agents/wild.pt
 
 For each racer, the player and the built-in logic each play it in the same races, with
 the same opponents, seats and dice, and the built-in logic playing everyone else.
@@ -15,6 +16,7 @@ import math
 import sys
 from array import array
 from dataclasses import dataclass
+from pathlib import Path
 
 from rl.encoding import HEURISTIC, RANDOM
 from rl.vector import make
@@ -39,6 +41,21 @@ def always(action):
 
 
 PLAYERS = {"built-in": always(HEURISTIC), "random": always(RANDOM)}
+
+
+def find_player(name):
+    """One of PLAYERS, or an agent from the file it was saved in."""
+    if name in PLAYERS:
+        return PLAYERS[name]
+    if not Path(name).is_file():
+        raise ValueError(f"There's no player called {name!r}. Pick {' or '.join(PLAYERS)}, or a saved agent's file.")
+    try:
+        from rl.agent import Agent  # here, because only agents need PyTorch
+    except ModuleNotFoundError as exc:
+        if exc.name != "torch":
+            raise
+        raise ValueError('Saved agents need PyTorch. See "Training an agent" in README.md.') from None
+    return Agent.load(name)
 
 
 @dataclass(frozen=True)
@@ -137,7 +154,7 @@ def _print_row(score):
 
 def main():
     parser = argparse.ArgumentParser(prog="python -m rl.evaluate", description="Score a player against the built-in logic")
-    parser.add_argument("player", choices=PLAYERS)
+    parser.add_argument("player", help=f"{', '.join(PLAYERS)}, or the file of a saved agent")
     parser.add_argument("--racers", nargs="+", default=RACERS, metavar="NAME",
                         help="racers to play (default: the 17 standard ones with several choices a race)")
     parser.add_argument("--races", type=int, default=20000, help="races per racer (default: 20000)")
@@ -145,11 +162,13 @@ def main():
     parser.add_argument("--workers", type=int, help="worker processes (default: all cores but one)")
     args = parser.parse_args()
 
-    print(f"Points per race on Wild Wilds, playing one racer against the built-in logic. Seed {args.seed}.\n")
-    print(f"{'Racer':16s} {'Built-in':>8s} {args.player.capitalize():>8s}  {'Gap':>7s} {'±95%':>6s}")
     scores = []
     try:
-        for score in score_racers(PLAYERS[args.player], args.racers, args.races, args.seed, args.workers):
+        player = find_player(args.player)
+        print(f"Points per race on Wild Wilds, playing one racer against the built-in logic. Seed {args.seed}.\n")
+        column = args.player.capitalize() if args.player in PLAYERS else "Agent"
+        print(f"{'Racer':16s} {'Built-in':>8s} {column:>8s}  {'Gap':>7s} {'±95%':>6s}")
+        for score in score_racers(player, args.racers, args.races, args.seed, args.workers):
             scores.append(score)
             _print_row(score)
     except (KeyError, ValueError) as exc:
